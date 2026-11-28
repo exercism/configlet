@@ -138,6 +138,7 @@ func genShortKeys: array[Opt, char] =
 
 const
   configletVersion = staticRead("../configlet.version").strip()
+  configOpts = {optConfigProbSpecsDir} # The options for `config`.
   short = genShortKeys()
   optsNoVal = {optHelp, optVersion, optFmtGenerateSyncUpdate, optFmtGenerateSyncYes,
                optInfoSyncCreateOffline, optSyncDocs, optSyncFilepaths, optSyncMetadata,
@@ -681,8 +682,10 @@ proc processCmdLine*: Conf =
       showError("Please choose a shell. For example: `configlet completion -s bash`")
   of actConfig:
     if not result.action.probSpecsDir:
-      showError("Please choose an option. For example: " &
-                "`configlet config --problem-specifications-directory`")
+      var msg = "Please choose an option. The available options for 'config' are:"
+      for opt in configOpts:
+        msg.add &"\n  {opt.list}"
+      showError(msg)
   of actFmt, actCreate, actGenerate, actInfo, actLint, actUuid:
     discard
   of actSync:

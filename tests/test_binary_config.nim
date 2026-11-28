@@ -11,8 +11,9 @@ proc main =
     test "an option is required":
       let (outp, exitCode) = execCmdEx(&"{binaryPath} config")
       check:
-        outp.contains("Please choose an option. For example: " &
-                      "`configlet config --problem-specifications-directory`")
+        outp.contains("Please choose an option. The available options for " &
+                      "'config' are:")
+        outp.contains("\n      --problem-specifications-directory")
         exitCode == 1
     test "an invalid option produces an error":
       let (outp, exitCode) = execCmdEx(&"{binaryPath} config --offline")
