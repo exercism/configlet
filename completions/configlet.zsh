@@ -11,6 +11,7 @@ _configlet_commands() {
     "lint:Check the track configuration for correctness" \
     # subcommands with options
     "completion:Output a completion script for a given shell" \
+    "config:Print configlet's own configuration" \
     "create:Add a new exercise, approach or article" \
     "fmt:Format the exercise '.meta/config.json' files" \
     "info:Print track information" \
@@ -80,6 +81,11 @@ _configlet() {
       _arguments "${_arguments_options[@]}" \
           "$_configlet_global_opts[@]" \
           {-s,--shell}'[Select the shell type]: :(bash fish zsh)' \
+      ;;
+    (config)
+      _arguments "${_arguments_options[@]}" \
+          "$_configlet_global_opts[@]" \
+          '--problem-specifications-directory[Print the prob-specs cache path]' \
       ;;
     (create)
       _arguments "${_arguments_options[@]}" \

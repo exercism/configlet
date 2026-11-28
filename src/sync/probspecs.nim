@@ -185,8 +185,12 @@ proc validate(probSpecsDir: ProbSpecsDir, conf: Conf) =
                        &"failed to merge '{mainBranchName}' in " &
                        &"problem-specifications directory: '{probSpecsDir}'")
 
+proc cacheDir*(T: typedesc[ProbSpecsDir]): T =
+  ## Returns the location of configlet's cached clone of problem-specifications.
+  T(getCacheDir() / "exercism" / "configlet" / "problem-specifications")
+
 proc init*(T: typedesc[ProbSpecsDir], conf: Conf): T =
-  result = T(getCacheDir() / "exercism" / "configlet" / "problem-specifications")
+  result = T.cacheDir()
   if dirExists(result):
     validate(result, conf)
   elif isOffline(conf):

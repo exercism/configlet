@@ -55,6 +55,7 @@ Usage:
 
 Commands:
   completion  Output a completion script for a given shell
+  config      Print configlet's own configuration
   create      Add a new exercise, approach or article
   fmt         Format the exercise 'config.json' files
   generate    Generate Concept Exercise 'introduction.md' files from 'introduction.md.tpl' files
@@ -65,53 +66,56 @@ Commands:
   uuid        Output new (version 4) UUIDs, suitable for the value of a 'uuid' key
 
 Options for completion:
-  -s, --shell <shell>             Choose the shell type (required)
-                                  Allowed values: b[ash], f[ish], z[sh]
+  -s, --shell <shell>                     Choose the shell type (required)
+                                          Allowed values: b[ash], f[ish], z[sh]
+
+Options for config:
+      --problem-specifications-directory  Print the path of the cached 'problem-specifications' repo
 
 Options for create:
-      --approach <slug>           The slug of the approach
-      --article <slug>            The slug of the article
-      --practice-exercise <slug>  The slug of the practice exercise
-      --concept-exercise <slug>   The slug of the concept exercise
-  -e, --exercise <slug>           Only operate on this exercise
-  -o, --offline                   Do not update the cached 'problem-specifications' data
-  -a, --author                    The author of the exercise, approach or article
-  -d, --difficulty                The difficulty of the exercise (default: 1)
+      --approach <slug>                   The slug of the approach
+      --article <slug>                    The slug of the article
+      --practice-exercise <slug>          The slug of the practice exercise
+      --concept-exercise <slug>           The slug of the concept exercise
+  -e, --exercise <slug>                   Only operate on this exercise
+  -o, --offline                           Do not update the cached 'problem-specifications' data
+  -a, --author                            The author of the exercise, approach or article
+  -d, --difficulty                        The difficulty of the exercise (default: 1)
 
 Options for fmt:
-  -e, --exercise <slug>           Only operate on this exercise
-  -u, --update                    Prompt to write formatted files
-  -y, --yes                       Auto-confirm the prompt from --update
+  -e, --exercise <slug>                   Only operate on this exercise
+  -u, --update                            Prompt to write formatted files
+  -y, --yes                               Auto-confirm the prompt from --update
 
 Options for generate:
-  -e, --exercise <slug>           Only operate on this exercise
-  -u, --update                    Prompt to write generated files
-  -y, --yes                       Auto-confirm the prompt from --update
+  -e, --exercise <slug>                   Only operate on this exercise
+  -u, --update                            Prompt to write generated files
+  -y, --yes                               Auto-confirm the prompt from --update
 
 Options for info:
-  -o, --offline                   Do not update the cached 'problem-specifications' data
+  -o, --offline                           Do not update the cached 'problem-specifications' data
 
 Options for sync:
-  -e, --exercise <slug>           Only operate on this exercise
-  -o, --offline                   Do not update the cached 'problem-specifications' data
-  -u, --update                    Prompt to update the unsynced track data
-  -y, --yes                       Auto-confirm prompts from --update for updating docs, filepaths, and metadata
-      --docs                      Sync Practice Exercise '.docs/introduction.md' and '.docs/instructions.md' files
-      --filepaths                 Populate empty 'files' values in Concept/Practice exercise '.meta/config.json' files
-      --metadata                  Sync Practice Exercise '.meta/config.json' metadata values
-      --tests [mode]              Sync Practice Exercise '.meta/tests.toml' files.
-                                  The mode value specifies how missing tests are handled when using --update.
-                                  Allowed values: c[hoose], i[nclude], e[xclude] (default: choose)
+  -e, --exercise <slug>                   Only operate on this exercise
+  -o, --offline                           Do not update the cached 'problem-specifications' data
+  -u, --update                            Prompt to update the unsynced track data
+  -y, --yes                               Auto-confirm prompts from --update for updating docs, filepaths, and metadata
+      --docs                              Sync Practice Exercise '.docs/introduction.md' and '.docs/instructions.md' files
+      --filepaths                         Populate empty 'files' values in Concept/Practice exercise '.meta/config.json' files
+      --metadata                          Sync Practice Exercise '.meta/config.json' metadata values
+      --tests [mode]                      Sync Practice Exercise '.meta/tests.toml' files.
+                                          The mode value specifies how missing tests are handled when using --update.
+                                          Allowed values: c[hoose], i[nclude], e[xclude] (default: choose)
 
 Options for uuid:
-  -n, --num <int>                 Number of UUIDs to output
+  -n, --num <int>                         Number of UUIDs to output
 
 Global options:
-  -h, --help                      Show this help message and exit
-      --version                   Show this tool's version information and exit
-  -t, --track-dir <dir>           Specify a track directory to use instead of the current directory
-  -v, --verbosity <verbosity>     The verbosity of output.
-                                  Allowed values: q[uiet], n[ormal], d[etailed] (default: normal)
+  -h, --help                              Show this help message and exit
+      --version                           Show this tool's version information and exit
+  -t, --track-dir <dir>                   Specify a track directory to use instead of the current directory
+  -v, --verbosity <verbosity>             The verbosity of output.
+                                          Allowed values: q[uiet], n[ormal], d[etailed] (default: normal)
 ```
 
 ## `configlet lint`
@@ -457,6 +461,19 @@ For example, if the track has a concept named `floating-point-numbers` then an `
 You can run `configlet generate` to generate the exercise's `introduction.md` for any exercise that has an `introduction.md.tpl` file.
 The generated `introduction.md` is identical to the `introduction.md.tpl`, except that configlet replaces concept placeholders with the contents of the concept's `introduction.md` file (minus its top-level heading).
 In the future, `configlet generate` will also increment the level of other headings by 1 (for example from `## My Heading` to `### My Heading`), but this isn't yet implemented.
+
+## `configlet config`
+
+Configlet keeps a clone of the `problem-specifications` repository in your user's cache directory, and the `sync`, `info` and `create` commands use it.
+To print the location of that clone, run:
+
+```console
+$ configlet config --problem-specifications-directory
+/home/user/.cache/exercism/configlet/problem-specifications
+```
+
+This prints the path even if configlet hasn't cloned the repository yet.
+To create the clone, run a command such as `configlet sync` without `--offline`.
 
 ## Contributing
 
