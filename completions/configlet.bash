@@ -21,13 +21,13 @@ _configlet_completion_() {
 
   local i
   for ((i = 1; i < COMP_CWORD; i++)); do
-    if [[ ${COMP_WORDS[i]} == @(completion|create|lint|generate|info|uuid|fmt|sync) ]]; then
+    if [[ ${COMP_WORDS[i]} == @(completion|config|create|lint|generate|info|uuid|fmt|sync) ]]; then
       "_configlet_complete_${COMP_WORDS[i]}_"
       return
     fi
   done
 
-  _configlet_complete_options_ "completion create fmt generate info lint sync uuid $global_opts"
+  _configlet_complete_options_ "completion config create fmt generate info lint sync uuid $global_opts"
 }
 
 _configlet_complete_global_option_() {
@@ -54,6 +54,10 @@ _configlet_complete_completion_() {
       _configlet_complete_options_ "-s --shell $global_opts"
       ;;
   esac
+}
+
+_configlet_complete_config_() {
+  _configlet_complete_options_ "--problem-specifications-directory $global_opts"
 }
 
 _configlet_complete_lint_() {

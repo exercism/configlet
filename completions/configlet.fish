@@ -10,6 +10,7 @@ complete -c configlet -n "__fish_use_subcommand" -a lint       -d "Check the tra
 
 # subcommands with options
 complete -c configlet -n "__fish_use_subcommand" -a completion -d "Output a completion script for a given shell"
+complete -c configlet -n "__fish_use_subcommand" -a config     -d "Print configlet's own configuration"
 complete -c configlet -n "__fish_use_subcommand" -a create     -d "Add a new exercise, approach or article"
 complete -c configlet -n "__fish_use_subcommand" -a fmt        -d "Format the exercise '.meta/config.json' files"
 complete -c configlet -n "__fish_use_subcommand" -a info       -d "Track info"
@@ -19,6 +20,9 @@ complete -c configlet -n "__fish_use_subcommand" -a uuid       -d "Output a UUID
 # completion subcommand
 complete -c configlet -n "__fish_seen_subcommand_from completion" -s s -l shell     -d "Shell type" \
   -xa "bash fish zsh"
+
+# config subcommand
+complete -c configlet -n "__fish_seen_subcommand_from config"          -l problem-specifications-directory -d "Print the prob-specs cache path"
 
 # create subcommand
 complete -c configlet -n "__fish_seen_subcommand_from create"     -s e -l exercise  -d "exercise slug"

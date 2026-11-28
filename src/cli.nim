@@ -6,6 +6,7 @@ type
   ActionKind* = enum
     actNil = "nil"
     actCompletion = "completion"
+    actConfig = "config"
     actCreate = "create"
     actFmt = "fmt"
     actGenerate = "generate"
@@ -37,6 +38,8 @@ type
       discard
     of actCompletion:
       shell*: Shell
+    of actConfig:
+      probSpecsDir*: bool
     of actCreate:
       approachSlug*: string
       articleSlug*: string
@@ -100,6 +103,9 @@ type
     # Options for `completion`
     optCompletionShell = "shell"
 
+    # Options for `config`
+    optConfigProbSpecsDir = "problemSpecificationsDirectory"
+
     # Options for `create`, `fmt`, generate, and `sync`
     optFmtGenerateSyncCreateExercise = "exercise"
 
@@ -124,7 +130,8 @@ func genShortKeys: array[Opt, char] =
   for opt in Opt:
     if opt in {optVersion, optSyncDocs, optSyncFilepaths, optSyncMetadata,
                optSyncTests, optCreateApproach, optCreateArticle,
-               optCreateConceptExercise, optCreatePracticeExercise}:
+               optCreateConceptExercise, optCreatePracticeExercise,
+               optConfigProbSpecsDir}:
       result[opt] = '_' # No short option for these options.
     else:
       result[opt] = ($opt)[0]
@@ -133,7 +140,8 @@ const
   configletVersion = staticRead("../configlet.version").strip()
   short = genShortKeys()
   optsNoVal = {optHelp, optVersion, optFmtGenerateSyncUpdate, optFmtGenerateSyncYes,
-               optInfoSyncCreateOffline, optSyncDocs, optSyncFilepaths, optSyncMetadata}
+               optInfoSyncCreateOffline, optSyncDocs, optSyncFilepaths, optSyncMetadata,
+               optConfigProbSpecsDir}
 
 func generateNoVals: tuple[shortNoVal: set[char], longNoVal: seq[string]] =
   ## Returns the short and long keys for the options in `optsNoVal`.
@@ -222,6 +230,7 @@ func genHelpText: string =
   const actionDescriptions: array[ActionKind, string] = [
     actNil: "",
     actCompletion: "Output a completion script for a given shell",
+    actConfig: "Print configlet's own configuration",
     actCreate: "Add a new exercise, approach or article",
     actFmt: "Format the exercise 'config.json' files",
     actGenerate: "Generate Concept Exercise 'introduction.md' files from 'introduction.md.tpl' files",
@@ -256,6 +265,7 @@ func genHelpText: string =
     optCreateDifficulty: "The difficulty of the exercise (default: 1)",
     optCompletionShell: &"Choose the shell type (required)\n" &
                         &"{paddingOpt}{allowedValues(Shell)}",
+    optConfigProbSpecsDir: "Print the path of the cached 'problem-specifications' repo",
     optFmtGenerateSyncCreateExercise: "Only operate on this exercise",
     optFmtGenerateSyncUpdate: "Prompt to update the unsynced track data",
     optFmtGenerateSyncYes: &"Auto-confirm prompts from --{$optFmtGenerateSyncUpdate} for updating docs, filepaths, and metadata",
@@ -309,6 +319,8 @@ func genHelpText: string =
             case key
             of "approachSlug":
               optCreateApproach
+            of "probSpecsDir":
+              optConfigProbSpecsDir
             of "articleSlug":
               optCreateArticle
             of "conceptExerciseSlug":
@@ -413,7 +425,8 @@ func formatOpt(kind: CmdLineKind, key: string, val = ""): string =
 func init*(T: typedesc[Action], actionKind: ActionKind,
            scope: set[SyncKind] = {}): T =
   case actionKind
-  of actNil, actCompletion, actCreate, actFmt, actGenerate, actInfo, actLint:
+  of actNil, actCompletion, actConfig, actCreate, actFmt, actGenerate, actInfo,
+     actLint:
     T(kind: actionKind)
   of actSync:
     T(kind: actionKind, scope: scope)
@@ -552,6 +565,12 @@ proc handleOption(conf: var Conf; kind: CmdLineKind; key, val: string) =
         setActionOpt(shell, parseVal[Shell](kind, key, val))
       else:
         discard
+    of actConfig:
+      case opt
+      of optConfigProbSpecsDir:
+        setActionOpt(probSpecsDir, true)
+      else:
+        discard
     of actCreate:
       case opt
       of optCreateApproach:
@@ -660,6 +679,10 @@ proc processCmdLine*: Conf =
   of actCompletion:
     if result.action.shell == sNil:
       showError("Please choose a shell. For example: `configlet completion -s bash`")
+  of actConfig:
+    if not result.action.probSpecsDir:
+      showError("Please choose an option. For example: " &
+                "`configlet config --problem-specifications-directory`")
   of actFmt, actCreate, actGenerate, actInfo, actLint, actUuid:
     discard
   of actSync:
