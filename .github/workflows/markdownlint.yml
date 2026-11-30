@@ -13,4 +13,6 @@ jobs:
       - name: Run markdownlint
         uses: DavidAnson/markdownlint-cli2-action@696eb3f2509270d7b882d2aa68347bc676e7af34
         with:
-          globs: "**/*.md"
+          globs: |
+            **/*.md
+            !tests/fixtures/invalid-track/**
