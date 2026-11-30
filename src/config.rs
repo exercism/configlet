@@ -3,11 +3,12 @@
 //! Fields are declared in the canonical order, so that `fmt` can serialize
 //! these structs directly.
 
-use crate::cli::show_error;
+use crate::error::{Error, Result};
 use crate::lint::checks::is_kebab_case;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,23 +46,9 @@ fn is_none_or_empty<T>(v: &Option<Vec<T>>) -> bool {
     v.as_ref().is_none_or(Vec::is_empty)
 }
 
-/// Exits with an error if an exercise slug in the track config is not kebab-case.
-fn kebab_case_slug<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let slug = String::deserialize(d)?;
-    if !is_kebab_case(&slug) {
-        eprintln!(
-            "Error: the track `config.json` file contains an exercise slug of \"{slug}\", \
-             which is not a kebab-case string"
-        );
-        std::process::exit(1);
-    }
-    Ok(slug)
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ConceptExercise {
-    #[serde(deserialize_with = "kebab_case_slug")]
     pub slug: String,
     pub name: String,
     pub uuid: String,
@@ -74,7 +61,6 @@ pub struct ConceptExercise {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PracticeExercise {
-    #[serde(deserialize_with = "kebab_case_slug")]
     pub slug: String,
     pub name: String,
     #[serde(
@@ -110,11 +96,27 @@ pub struct ExerciseSlugs {
     pub practice: Vec<String>,
 }
 
+impl ExerciseSlugs {
+    /// Returns each slug with its kind: first the Concept Exercises, then
+    /// the Practice Exercises.
+    pub fn iter(&self) -> impl Iterator<Item = (ExerciseKind, &str)> {
+        let concept = self
+            .concept
+            .iter()
+            .map(|s| (ExerciseKind::Concept, s.as_str()));
+        let practice = self
+            .practice
+            .iter()
+            .map(|s| (ExerciseKind::Practice, s.as_str()));
+        concept.chain(practice)
+    }
+}
+
 impl Exercises {
-    /// Returns the exercise slugs on the track. If `user_exercise` is not
-    /// empty, returns only that slug. If that exercise is not on the track,
-    /// prints an error and exits.
-    pub fn slugs(&self, user_exercise: &str, track_config_path: &str) -> ExerciseSlugs {
+    /// Returns the exercise slugs on the track. If `only` is not empty,
+    /// returns only that slug, or an error if that exercise is not on the
+    /// track.
+    pub fn slugs(&self, only: &str, track_config_path: &Path) -> Result<ExerciseSlugs> {
         let mut concept: Vec<String> = self.concept.iter().map(|e| e.slug.clone()).collect();
         let mut practice: Vec<String> = self
             .practice
@@ -124,31 +126,30 @@ impl Exercises {
             .collect();
         concept.sort();
         practice.sort();
-        if user_exercise.is_empty() {
-            return ExerciseSlugs { concept, practice };
+        if only.is_empty() {
+            return Ok(ExerciseSlugs { concept, practice });
         }
-        let only = vec![user_exercise.to_string()];
-        if concept.iter().any(|s| s == user_exercise) {
-            ExerciseSlugs {
+        let only = vec![only.to_string()];
+        if concept.contains(&only[0]) {
+            Ok(ExerciseSlugs {
                 concept: only,
                 practice: vec![],
-            }
-        } else if practice.iter().any(|s| s == user_exercise) {
-            ExerciseSlugs {
+            })
+        } else if practice.contains(&only[0]) {
+            Ok(ExerciseSlugs {
                 concept: vec![],
                 practice: only,
-            }
+            })
         } else {
-            eprintln!(
-                "The `-e, --exercise` option was used to specify an exercise slug, but `{user_exercise}` \
-                 is not an slug in the track config:\n{track_config_path}"
-            );
-            std::process::exit(1);
+            Err(Error::Message(format!(
+                "The `-e, --exercise` option was used to specify an exercise slug, but `{}` \
+                 is not an slug in the track config:\n{}",
+                only[0],
+                track_config_path.display()
+            )))
         }
     }
-}
 
-impl Exercises {
     fn is_empty(&self) -> bool {
         self.concept.is_empty() && self.practice.is_empty() && self.foregone.is_empty()
     }
@@ -309,12 +310,35 @@ impl TrackConfig {
 
     /// Parses the contents of a track `config.json` file. A failure here
     /// indicates a bug, because `configlet lint` checks the file first.
-    pub fn from_contents(contents: &str) -> TrackConfig {
-        serde_json::from_str(contents).unwrap_or_else(|e| {
-            show_error(&format!(
+    pub fn from_contents(contents: &str) -> Result<TrackConfig> {
+        let config: TrackConfig = serde_json::from_str(contents).map_err(|e| {
+            Error::Usage(format!(
                 "JSON parsing error:\nconfig.json: {e}\n\n{BUG_NOTICE}"
             ))
-        })
+        })?;
+        config.check_slugs()
+    }
+
+    /// Parses the track `config.json` file at `path`. An empty file gives
+    /// the default config.
+    pub fn read(path: &Path) -> Result<TrackConfig> {
+        parse_file::<TrackConfig>(path)?.check_slugs()
+    }
+
+    /// Returns the config if every exercise slug is kebab-case.
+    fn check_slugs(self) -> Result<TrackConfig> {
+        let e = &self.exercises;
+        let slugs = e.concept.iter().map(|e| &e.slug);
+        match slugs
+            .chain(e.practice.iter().map(|e| &e.slug))
+            .find(|s| !is_kebab_case(s))
+        {
+            Some(slug) => Err(Error::Message(format!(
+                "Error: the track `config.json` file contains an exercise slug of \"{slug}\", \
+                 which is not a kebab-case string"
+            ))),
+            None => Ok(self),
+        }
     }
 }
 
@@ -457,13 +481,12 @@ impl ExerciseConfig {
         }
     }
 
-    /// Parses the exercise config file at `path`, exiting with an error
-    /// message if it is not valid JSON.
-    pub fn parse_file(kind: ExerciseKind, path: &str) -> Self {
-        match kind {
-            ExerciseKind::Concept => ExerciseConfig::Concept(parse_file(path)),
-            ExerciseKind::Practice => ExerciseConfig::Practice(parse_file(path)),
-        }
+    /// Parses the exercise config file at `path`.
+    pub fn parse_file(kind: ExerciseKind, path: &Path) -> Result<Self> {
+        Ok(match kind {
+            ExerciseKind::Concept => ExerciseConfig::Concept(parse_file(path)?),
+            ExerciseKind::Practice => ExerciseConfig::Practice(parse_file(path)?),
+        })
     }
 
     pub fn authors_mut(&mut self) -> &mut Vec<String> {
@@ -475,6 +498,46 @@ impl ExerciseConfig {
 
     pub fn to_pretty_json(&self) -> String {
         to_pretty_json(self)
+    }
+}
+
+/// The approaches or the articles of an exercise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentKind {
+    Approaches,
+    Articles,
+}
+
+impl DocumentKind {
+    /// The name of one document of this kind.
+    pub fn name(self) -> &'static str {
+        match self {
+            DocumentKind::Approaches => "approach",
+            DocumentKind::Articles => "article",
+        }
+    }
+
+    /// The key of the array of documents in the `config.json` file.
+    pub fn key(self) -> &'static str {
+        match self {
+            DocumentKind::Approaches => "approaches",
+            DocumentKind::Articles => "articles",
+        }
+    }
+
+    /// The directory of the documents, in the exercise directory.
+    pub fn dir(self) -> &'static str {
+        match self {
+            DocumentKind::Approaches => ".approaches",
+            DocumentKind::Articles => ".articles",
+        }
+    }
+
+    pub fn snippet(self) -> &'static str {
+        match self {
+            DocumentKind::Approaches => "snippet.txt",
+            DocumentKind::Articles => "snippet.md",
+        }
     }
 }
 
@@ -540,29 +603,17 @@ pub fn to_pretty_json<T: Serialize>(value: &T) -> String {
     serde_json::to_string_pretty(value).unwrap() + "\n"
 }
 
-/// Returns the contents of the file at `path`, or `None` if it is empty.
-/// Exits with an error message if the file cannot be read.
-fn read_file(path: &str) -> Option<String> {
-    let contents = std::fs::read(path).unwrap_or_else(|_| {
-        eprintln!("Error: cannot open: {path}");
-        std::process::exit(1);
-    });
-    (!contents.is_empty()).then(|| String::from_utf8_lossy(&contents).into_owned())
-}
-
-/// Decodes `contents` as a `T`, exiting with an error message on failure.
-fn decode<T: DeserializeOwned>(path: &str, contents: &str) -> T {
-    serde_json::from_str(contents).unwrap_or_else(|e| {
-        eprintln!("JSON parsing error:\n{path}: {e}");
-        std::process::exit(1);
-    })
-}
-
 /// Parses the JSON file at `path` as a `T`. Returns the default `T` if the
-/// file is empty. Exits with an error message if the file cannot be read or
-/// decoded.
-pub fn parse_file<T: DeserializeOwned + Default>(path: &str) -> T {
-    read_file(path).map_or_else(T::default, |contents| decode(path, &contents))
+/// file is empty.
+pub fn parse_file<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let path_str = path.display();
+    let contents = std::fs::read(path)
+        .map_err(|_| Error::Message(format!("Error: cannot open: {path_str}")))?;
+    if contents.is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_str(&String::from_utf8_lossy(&contents))
+        .map_err(|e| Error::Message(format!("JSON parsing error:\n{path_str}: {e}")))
 }
 
 #[cfg(test)]
@@ -755,9 +806,9 @@ mod tests {
         let (dir, _guard) = crate::test_support::elixir("8447eaeb5ae8bdd0ae94383e6ec5bcfa21a7f993");
         for (kind, name) in [(Concept, "concept"), (Practice, "practice")] {
             let exercises_dir = format!("{dir}/exercises/{name}");
-            for slug in crate::fs::sorted_subdirs(&exercises_dir) {
+            for slug in crate::fs::sorted_subdirs(Path::new(&exercises_dir)) {
                 let path = format!("{exercises_dir}/{slug}/.meta/config.json");
-                let e = ExerciseConfig::parse_file(kind, &path);
+                let e = ExerciseConfig::parse_file(kind, Path::new(&path)).unwrap();
                 assert_eq!(e.to_pretty_json(), canonical(&e), "{path}");
             }
         }
@@ -766,7 +817,8 @@ mod tests {
     #[test]
     fn parse_file() {
         let (dir, _guard) = crate::test_support::elixir("8447eaeb5ae8bdd0ae94383e6ec5bcfa21a7f993");
-        let lasagna = ExerciseConfig::parse_file(
+        let parse = |kind, path: &str| ExerciseConfig::parse_file(kind, Path::new(path)).unwrap();
+        let lasagna = parse(
             Concept,
             &format!("{dir}/exercises/concept/lasagna/.meta/config.json"),
         );
@@ -786,7 +838,7 @@ mod tests {
         });
         assert_eq!(lasagna, expected);
 
-        let darts = ExerciseConfig::parse_file(
+        let darts = parse(
             Practice,
             &format!("{dir}/exercises/practice/darts/.meta/config.json"),
         );
@@ -852,7 +904,9 @@ mod tests {
 }
 "#;
         assert_eq!(
-            TrackConfig::from_contents(contents).to_pretty_json(),
+            TrackConfig::from_contents(contents)
+                .unwrap()
+                .to_pretty_json(),
             contents
         );
     }

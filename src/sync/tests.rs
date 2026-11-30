@@ -1,42 +1,14 @@
 //! Syncing Practice Exercise `.meta/tests.toml` files with the canonical test
 //! cases in problem-specifications.
 
-use super::{SpecBySlug, spec_slug};
-use crate::cli::{SyncOptions, TestsMode, show_error};
+use super::Context;
+use crate::cli::TestsMode;
+use crate::error::{Error, Result};
 use crate::log;
-use crate::path::{file_exists, join, join_all};
-use crate::probspecs::{ProbSpecsDir, ProbSpecsTestCase, canonical_tests};
+use crate::probspecs::ProbSpecsTestCase;
 use serde_json::Value;
 use std::collections::HashSet;
-
-/// Returns the slugs of the non-deprecated Practice Exercises in the track
-/// `config.json` file, in alphabetical order.
-fn practice_exercise_slugs(track_dir: &str) -> Vec<String> {
-    let path = join(track_dir, "config.json");
-    if !file_exists(&path) {
-        eprintln!("Error: file does not exist:\n{path}");
-        std::process::exit(1);
-    }
-    let config = serde_json::from_str::<Value>(&crate::fs::read(&path))
-        .unwrap_or_else(|e| show_error(&format!("{path}: {e}")));
-    let Some(exercises) = config.get("exercises") else {
-        eprintln!("Error: file does not have an `exercises` key:\n{path}");
-        std::process::exit(1);
-    };
-    let mut slugs: Vec<String> = exercises
-        .get("practice")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|e| !matches!(e.get("status"), Some(Value::String(s)) if s == "deprecated"))
-        .filter_map(|e| match e.get("slug") {
-            Some(Value::String(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .collect();
-    slugs.sort();
-    slugs
-}
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct TrackTests {
@@ -44,49 +16,38 @@ struct TrackTests {
     excluded: HashSet<String>,
 }
 
-fn tests_path(track_dir: &str, slug: &str) -> String {
-    join_all(&[
-        track_dir,
-        "exercises",
-        "practice",
-        slug,
-        ".meta",
-        "tests.toml",
-    ])
-}
-
-fn parse_toml(path: &str) -> toml::Table {
-    crate::fs::read(path)
+fn parse_toml(path: &Path) -> Result<toml::Table> {
+    crate::fs::read(path)?
         .parse()
-        .unwrap_or_else(|e: toml::de::Error| {
-            eprintln!(
+        .map_err(|e: toml::de::Error| {
+            Error::Message(format!(
                 "\nError: A 'tests.toml' file contains invalid TOML:\n{}\n\n\
              The expected 'tests.toml' format is documented in\n\
              https://exercism.org/docs/building/configlet/sync#h-tests",
                 e.to_string().trim_end()
-            );
-            std::process::exit(1);
+            ))
         })
 }
 
 /// Returns the included and excluded test cases in the `tests.toml` file at `path`.
-fn parse_tests_toml(path: &str) -> TrackTests {
+fn parse_tests_toml(path: &Path) -> Result<TrackTests> {
     let mut tests = TrackTests::default();
-    if !file_exists(path) {
-        return tests;
+    if !path.is_file() {
+        return Ok(tests);
     }
-    for (uuid, val) in parse_toml(path) {
+    for (uuid, val) in parse_toml(path)? {
         match val.get("include") {
             None => drop(tests.included.insert(uuid)),
             Some(toml::Value::Boolean(true)) => drop(tests.included.insert(uuid)),
             Some(toml::Value::Boolean(false)) => drop(tests.excluded.insert(uuid)),
             Some(v) => eprintln!(
-                "Error: the value of an `include` key is `{}`, but it must be a bool:\n{path}",
+                "Error: the value of an `include` key is `{}`, but it must be a bool:\n{}",
                 toml_string(v),
+                path.display()
             ),
         }
     }
-    tests
+    Ok(tests)
 }
 
 /// A Practice Exercise, with its canonical test cases.
@@ -113,39 +74,37 @@ impl Exercise {
     }
 }
 
-fn find_exercises(
-    track_dir: &str,
-    opts: &SyncOptions,
-    dir: &ProbSpecsDir,
-    spec_by_slug: &SpecBySlug,
-) -> Vec<Exercise> {
-    practice_exercise_slugs(track_dir)
-        .into_iter()
-        .filter(|slug| opts.exercise.is_empty() || *slug == opts.exercise)
-        .map(|slug| {
-            let track = parse_tests_toml(&tests_path(track_dir, &slug));
-            let test_cases = canonical_tests(dir.path(), spec_slug(spec_by_slug, &slug));
-            let mut e = Exercise {
-                slug,
-                included: HashSet::new(),
-                excluded: HashSet::new(),
-                missing: HashSet::new(),
-                test_cases: vec![],
-            };
-            for case in &test_cases {
-                let uuid = case.uuid.clone();
-                if track.included.contains(&uuid) {
-                    e.included.insert(uuid);
-                } else if track.excluded.contains(&uuid) {
-                    e.excluded.insert(uuid);
-                } else {
-                    e.missing.insert(uuid);
-                }
+/// Returns each Practice Exercise to sync, with its test cases.
+fn find_exercises(ctx: &Context) -> Result<Vec<Exercise>> {
+    let mut exercises = vec![];
+    for slug in &ctx.slugs.practice {
+        let track = parse_tests_toml(&tests_path(ctx, slug))?;
+        let test_cases = ctx.prob_specs.canonical_tests(ctx.spec_slug(slug))?;
+        let mut e = Exercise {
+            slug: slug.clone(),
+            included: HashSet::new(),
+            excluded: HashSet::new(),
+            missing: HashSet::new(),
+            test_cases: vec![],
+        };
+        for case in &test_cases {
+            let uuid = case.uuid.clone();
+            if track.included.contains(&uuid) {
+                e.included.insert(uuid);
+            } else if track.excluded.contains(&uuid) {
+                e.excluded.insert(uuid);
+            } else {
+                e.missing.insert(uuid);
             }
-            e.test_cases = test_cases;
-            e
-        })
-        .collect()
+        }
+        e.test_cases = test_cases;
+        exercises.push(e);
+    }
+    Ok(exercises)
+}
+
+fn tests_path(ctx: &Context, slug: &str) -> PathBuf {
+    ctx.practice_dir(slug).join(".meta").join("tests.toml")
 }
 
 /// Returns a TOML value as written by the `parsetoml` Nim library.
@@ -257,7 +216,7 @@ fn pretty_toml_string(v: &toml::Value) -> String {
 /// Returns the new contents of the `tests.toml` file at `path` for `e`. Each
 /// `description` and `reimplements` comes from problem-specifications, any
 /// `include = true` is removed, and any other key/value pair is preserved.
-fn to_toml(e: &Exercise, path: &str) -> String {
+fn to_toml(e: &Exercise, path: &Path) -> Result<String> {
     let mut result = String::from(
         "# This is an auto-generated file.
 #
@@ -272,7 +231,11 @@ fn to_toml(e: &Exercise, path: &str) -> String {
 
 ",
     );
-    let current = file_exists(path).then(|| parse_toml(path));
+    let current = if path.is_file() {
+        Some(parse_toml(path)?)
+    } else {
+        None
+    };
     for case in e.test_cases.iter().filter(|c| !e.missing.contains(&c.uuid)) {
         result.push_str(&format!(
             "[{}]\ndescription = \"{}\"\n",
@@ -294,7 +257,7 @@ fn to_toml(e: &Exercise, path: &str) -> String {
         result.push('\n');
     }
     result.pop();
-    result
+    Ok(result)
 }
 
 fn check(exercises: &[Exercise]) -> bool {
@@ -332,7 +295,7 @@ enum Decision {
 }
 
 /// Asks the user whether to include a missing test case.
-fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Decision {
+fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Result<Decision> {
     let reimplemented = e.reimplemented(case);
     match reimplemented {
         None => eprint!(
@@ -346,7 +309,7 @@ fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Decision {
             pretty(&r.json)
         ),
     }
-    let decision = match crate::prompt::read_line().to_lowercase().as_str() {
+    let decision = match crate::prompt::read_line()?.as_str() {
         "y" | "yes" if reimplemented.is_some() => Decision::Replace,
         "y" | "yes" => Decision::Include,
         "n" | "no" => Decision::Exclude,
@@ -357,12 +320,13 @@ fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Decision {
         }
     };
     eprint!("\n\n");
-    decision
+    Ok(decision)
 }
 
 /// Adds the missing test cases of `e` to its `tests.toml` file, according to
 /// the tests mode. Returns true if no test cases are missing afterwards.
-fn update_exercise(track_dir: &str, mut e: Exercise, mode: TestsMode) -> bool {
+fn update_exercise(ctx: &Context, mut e: Exercise) -> Result<bool> {
+    let mode = ctx.opts.tests;
     let n = e.missing.len();
     let wording = e.wording();
     match mode {
@@ -384,7 +348,7 @@ fn update_exercise(track_dir: &str, mut e: Exercise, mode: TestsMode) -> bool {
             TestsMode::Include if reimplemented.is_some() => Decision::Replace,
             TestsMode::Include => Decision::Include,
             TestsMode::Exclude => Decision::Exclude,
-            TestsMode::Choose => choose(&e, case),
+            TestsMode::Choose => choose(&e, case)?,
         };
         let uuid = case.uuid.clone();
         match decision {
@@ -407,22 +371,17 @@ fn update_exercise(track_dir: &str, mut e: Exercise, mode: TestsMode) -> bool {
             Decision::Skip => (),
         }
     }
-    let path = tests_path(track_dir, &e.slug);
-    crate::fs::write(&path, to_toml(&e, &path));
-    e.missing.is_empty()
+    let path = tests_path(ctx, &e.slug);
+    crate::fs::write(&path, to_toml(&e, &path)?)?;
+    Ok(e.missing.is_empty())
 }
 
 /// Checks the `tests.toml` files of the Practice Exercises, and updates them
 /// if `--update` was passed. Returns true if no test cases are missing afterwards.
-pub fn check_or_update(
-    track_dir: &str,
-    opts: &SyncOptions,
-    dir: &ProbSpecsDir,
-    spec_by_slug: &SpecBySlug,
-) -> bool {
-    let exercises = find_exercises(track_dir, opts, dir, spec_by_slug);
-    if !opts.update {
-        return check(&exercises);
+pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
+    let exercises = find_exercises(ctx)?;
+    if !ctx.opts.update {
+        return Ok(check(&exercises));
     }
     let mut synced = true;
     for e in exercises {
@@ -430,11 +389,11 @@ pub fn check_or_update(
             log::detailed(format!("[skip] {} does not have canonical data", e.slug));
         } else if e.missing.is_empty() {
             log::detailed(format!("[skip] {} tests are up to date", e.slug));
-        } else if !update_exercise(track_dir, e, opts.tests) {
+        } else if !update_exercise(ctx, e)? {
             synced = false;
         }
     }
-    synced
+    Ok(synced)
 }
 
 #[cfg(test)]
@@ -442,23 +401,21 @@ mod unit_tests {
     use super::*;
 
     #[test]
-    fn practice_exercises_and_their_tests() {
+    fn tests_toml_files() {
         let (dir, _guard) = crate::test_support::repo(
             "nim",
             ".test_nim_track_repo",
             "736245965db724cafc5ec8e9dcae83c850b7c5a8",
         );
-        let slugs = practice_exercise_slugs(&dir);
-        assert_eq!(slugs.len(), 67);
-        assert_eq!(slugs[19], "hello-world");
-        let tests = parse_tests_toml(&tests_path(&dir, "hello-world"));
+        let dir = Path::new(&dir);
+        let tests_path = |slug| dir.join(format!("exercises/practice/{slug}/.meta/tests.toml"));
+        let tests = parse_tests_toml(&tests_path("hello-world")).unwrap();
         assert_eq!(
             tests.included,
             HashSet::from(["af9ffe10-dc13-42d8-a742-e7bdafac449d".to_string()])
         );
         assert!(tests.excluded.is_empty());
-        assert_eq!(slugs[64], "two-fer");
-        let tests = parse_tests_toml(&tests_path(&dir, "two-fer"));
+        let tests = parse_tests_toml(&tests_path("two-fer")).unwrap();
         let expected = [
             "1cf3e15a-a3d7-4a87-aeb3-ba1b43bc8dce",
             "3549048d-1a6e-4653-9a79-b0bda163e8d5",

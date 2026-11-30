@@ -1,11 +1,11 @@
 //! `configlet info`: print some information about the track.
 
-use crate::cli::{current_dir, show_error};
 use crate::config::{Status, TrackConfig};
+use crate::error::{Error, Result};
 use crate::log::{BLUE, COLOR_STDOUT, colored};
-use crate::path::{file_exists, join};
 use crate::probspecs::ProbSpecsDir;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 fn header(s: &str) -> String {
     format!("{}\n", colored(s, BLUE, *COLOR_STDOUT))
@@ -55,7 +55,7 @@ fn concepts_info(t: &TrackConfig) -> String {
 }
 
 fn unimplemented_exercises(t: &TrackConfig, prob_specs_dir: &ProbSpecsDir) -> String {
-    let dir = join(prob_specs_dir.path(), "exercises");
+    let dir = prob_specs_dir.exercises_dir();
     let mut with_data = BTreeSet::new();
     let mut without_data = BTreeSet::new();
     let implemented: BTreeSet<&str> = t
@@ -67,11 +67,11 @@ fn unimplemented_exercises(t: &TrackConfig, prob_specs_dir: &ProbSpecsDir) -> St
         .collect();
     let slugs = crate::fs::sorted_subdirs(&dir);
     for slug in &slugs {
-        let exercise_dir = join(&dir, slug);
-        if file_exists(&join(&exercise_dir, ".deprecated")) || implemented.contains(slug.as_str()) {
+        let exercise_dir = dir.join(slug);
+        if exercise_dir.join(".deprecated").is_file() || implemented.contains(slug.as_str()) {
             continue;
         }
-        if file_exists(&join(&exercise_dir, "canonical-data.json")) {
+        if exercise_dir.join("canonical-data.json").is_file() {
             with_data.insert(slug.as_str());
         } else {
             without_data.insert(slug.as_str());
@@ -113,21 +113,25 @@ fn track_summary(t: &TrackConfig) -> String {
     )
 }
 
-pub fn info(track_dir: &str, offline: bool) {
-    let path = join(track_dir, "config.json");
-    if !file_exists(&path) {
-        let mut msg = format!("file does not exist: {path}");
-        if track_dir == current_dir() {
+/// Prints information about the track. `is_current_dir` says whether the
+/// track directory is the current directory, which gives a hint if the
+/// track has no `config.json` file.
+pub fn info(track_dir: &Path, is_current_dir: bool, offline: bool) -> Result {
+    let path = track_dir.join("config.json");
+    if !path.is_file() {
+        let mut msg = format!("file does not exist: {}", path.display());
+        if is_current_dir {
             msg.push_str(
                 "\nBy default, configlet looks for the track config.json file in the current directory.\n\
                  To specify a different directory, use this option: --track-dir <dir>",
             );
         }
-        show_error(&msg);
+        return Err(Error::Usage(msg));
     }
-    let t = TrackConfig::from_contents(&crate::fs::read(&path));
-    let prob_specs_dir = ProbSpecsDir::new(offline);
+    let t = TrackConfig::from_contents(&crate::fs::read(&path)?)?;
+    let prob_specs_dir = ProbSpecsDir::new(offline)?;
     println!("{}", concepts_info(&t));
     println!("{}", unimplemented_exercises(&t, &prob_specs_dir));
     println!("{}", track_summary(&t));
+    Ok(())
 }

@@ -3,14 +3,15 @@
 use super::checks::{Check, JSON_ROOT};
 use super::{FileLinter, Linter};
 use crate::config::ExerciseKind;
+use crate::error::Result;
 use crate::fs::sorted_subdirs;
-use crate::path::{dir_exists, join, join_all};
 use serde_json::Value;
+use std::path::Path;
 
 fn has_valid_files(
     f: &mut FileLinter,
     data: &Value,
-    exercise_dir: &str,
+    exercise_dir: &Path,
     kind: ExerciseKind,
 ) -> bool {
     const K: &str = "files";
@@ -35,7 +36,7 @@ fn has_valid_files(
 fn is_valid_exercise_config(
     f: &mut FileLinter,
     data: &Value,
-    exercise_dir: &str,
+    exercise_dir: &Path,
     kind: ExerciseKind,
 ) -> bool {
     use super::checks::Format::{Kebab, Url};
@@ -71,19 +72,20 @@ fn is_valid_exercise_config(
 }
 
 /// Checks the `.meta/config.json` file of every exercise of the given kind.
-pub fn check_configs(l: &mut Linter, track_dir: &str, kind: ExerciseKind) {
-    let exercises_dir = join_all(&[track_dir, "exercises", kind.as_str()]);
+pub fn check_configs(l: &mut Linter, track_dir: &Path, kind: ExerciseKind) -> Result {
+    let exercises_dir = track_dir.join("exercises").join(kind.as_str());
     for slug in sorted_subdirs(&exercises_dir) {
-        let exercise_dir = join(&exercises_dir, &slug);
-        let path = join_all(&[&exercise_dir, ".meta", "config.json"]);
-        if let Some(data) = l.parse_json_file(&path, false) {
+        let exercise_dir = exercises_dir.join(&slug);
+        let path = exercise_dir.join(".meta").join("config.json");
+        if let Some(data) = l.parse_json_file(&path, false)? {
             is_valid_exercise_config(&mut l.file(&path), &data, &exercise_dir, kind);
         }
     }
+    Ok(())
 }
 
 /// Checks that every exercise of the given kind has the required docs.
-pub fn check_docs(l: &mut Linter, track_dir: &str, kind: ExerciseKind) {
+pub fn check_docs(l: &mut Linter, track_dir: &Path, kind: ExerciseKind) {
     let docs: &[&str] = match kind {
         ExerciseKind::Concept => &[
             ".docs/hints.md",
@@ -92,7 +94,7 @@ pub fn check_docs(l: &mut Linter, track_dir: &str, kind: ExerciseKind) {
         ],
         ExerciseKind::Practice => &[".docs/instructions.md"],
     };
-    l.subdirs_contain(&join_all(&[track_dir, "exercises", kind.as_str()]), docs);
+    l.subdirs_contain(&track_dir.join("exercises").join(kind.as_str()), docs);
 }
 
 fn is_valid_link(f: &mut FileLinter, data: &Value, context: &str) -> bool {
@@ -110,16 +112,17 @@ fn is_valid_link(f: &mut FileLinter, data: &Value, context: &str) -> bool {
     checks.iter().all(|&ok| ok)
 }
 
-pub fn check_concept_links(l: &mut Linter, track_dir: &str) {
-    let concepts_dir = join(track_dir, "concepts");
+pub fn check_concept_links(l: &mut Linter, track_dir: &Path) -> Result {
+    let concepts_dir = track_dir.join("concepts");
     for slug in sorted_subdirs(&concepts_dir) {
-        let path = join_all(&[&concepts_dir, &slug, "links.json"]);
-        if let Some(data) = l.parse_json_file(&path, true) {
+        let path = concepts_dir.join(&slug).join("links.json");
+        if let Some(data) = l.parse_json_file(&path, true)? {
             let check = Check::optional().len(0, usize::MAX);
             l.file(&path)
                 .is_array(&data, JSON_ROOT, check, is_valid_link);
         }
     }
+    Ok(())
 }
 
 fn is_valid_concept_config(f: &mut FileLinter, data: &Value) -> bool {
@@ -134,43 +137,42 @@ fn is_valid_concept_config(f: &mut FileLinter, data: &Value) -> bool {
     checks.iter().all(|&ok| ok)
 }
 
-pub fn check_concept_configs(l: &mut Linter, track_dir: &str) {
-    let concepts_dir = join(track_dir, "concepts");
+pub fn check_concept_configs(l: &mut Linter, track_dir: &Path) -> Result {
+    let concepts_dir = track_dir.join("concepts");
     for slug in sorted_subdirs(&concepts_dir) {
-        let path = join_all(&[&concepts_dir, &slug, ".meta", "config.json"]);
-        if let Some(data) = l.parse_json_file(&path, false) {
+        let path = concepts_dir.join(&slug).join(".meta").join("config.json");
+        if let Some(data) = l.parse_json_file(&path, false)? {
             is_valid_concept_config(&mut l.file(&path), &data);
         }
     }
+    Ok(())
 }
 
-pub fn check_concept_docs(l: &mut Linter, track_dir: &str) {
+pub fn check_concept_docs(l: &mut Linter, track_dir: &Path) {
     l.subdirs_contain(
-        &join(track_dir, "concepts"),
+        &track_dir.join("concepts"),
         &["about.md", "introduction.md"],
     );
 }
 
 /// Returns true if the track `config.json` file has `"active": true`.
-fn is_active_track(track_dir: &str) -> bool {
-    std::fs::read_to_string(join(track_dir, "config.json"))
+fn is_active_track(track_dir: &Path) -> bool {
+    std::fs::read_to_string(track_dir.join("config.json"))
         .ok()
         .and_then(|c| serde_json::from_str::<Value>(&c).ok())
         .is_some_and(|j| j.get("active") == Some(&Value::Bool(true)))
 }
 
-pub fn check_shared_docs(l: &mut Linter, track_dir: &str) {
-    l.dir_contains(
-        &join_all(&[track_dir, "exercises", "shared", ".docs"]),
-        &["help.md", "tests.md"],
-    );
+pub fn check_shared_docs(l: &mut Linter, track_dir: &Path) {
+    let dir = track_dir.join("exercises").join("shared").join(".docs");
+    l.dir_contains(&dir, &["help.md", "tests.md"]);
 }
 
 /// Checks that the `docs` directory has the required files. An active track
 /// must also have a `docs/SIGN_UP_SNIPPET.txt` file, which the website shows
 /// during sign-up.
-pub fn check_track_docs(l: &mut Linter, track_dir: &str) {
-    let docs_dir = join(track_dir, "docs");
+pub fn check_track_docs(l: &mut Linter, track_dir: &Path) {
+    let docs_dir = track_dir.join("docs");
     let docs = [
         "ABOUT.md",
         "INSTALLATION.md",
@@ -180,7 +182,7 @@ pub fn check_track_docs(l: &mut Linter, track_dir: &str) {
         "TESTS.md",
     ];
     l.dir_contains(&docs_dir, &docs);
-    if dir_exists(&docs_dir) && is_active_track(track_dir) {
+    if docs_dir.is_dir() && is_active_track(track_dir) {
         l.dir_contains(&docs_dir, &["SIGN_UP_SNIPPET.txt"]);
     }
 }
@@ -189,7 +191,6 @@ pub fn check_track_docs(l: &mut Linter, track_dir: &str) {
 mod tests {
     use super::*;
     use crate::lint::track_config::is_valid_practice_exercise;
-    use crate::path::{join, join_all};
 
     fn practice_exercise(uuid: &str, spec_slug: Option<Value>) -> Value {
         let mut s = format!(
@@ -207,7 +208,7 @@ mod tests {
         let mut l = Linter::default();
         let mut ok = |uuid, v| {
             is_valid_practice_exercise(
-                &mut l.file("config.json"),
+                &mut l.file(Path::new("config.json")),
                 &practice_exercise(uuid, v),
                 "practice",
             )
@@ -229,8 +230,7 @@ mod tests {
 
     #[test]
     fn track_docs() {
-        let dir = std::env::temp_dir().join("configlet_rust_test_lint_track_docs");
-        let dir = dir.to_str().unwrap();
+        let dir = &std::env::temp_dir().join("configlet_rust_test_lint_track_docs");
         let every = [
             "ABOUT.md",
             "INSTALLATION.md",
@@ -239,17 +239,17 @@ mod tests {
             "SNIPPET.txt",
             "TESTS.md",
         ];
-        let track_docs_ok = |dir: &str| {
+        let track_docs_ok = |dir: &Path| {
             let mut l = Linter::default();
             check_track_docs(&mut l, dir);
             l.errors == 0
         };
         let setup = |config: &str, docs: &[&str]| {
             let _ = std::fs::remove_dir_all(dir);
-            std::fs::create_dir_all(join(dir, "docs")).unwrap();
-            std::fs::write(join(dir, "config.json"), config).unwrap();
+            std::fs::create_dir_all(dir.join("docs")).unwrap();
+            std::fs::write(dir.join("config.json"), config).unwrap();
             for doc in docs {
-                std::fs::write(join_all(&[dir, "docs", doc]), "").unwrap();
+                std::fs::write(dir.join("docs").join(doc), "").unwrap();
             }
         };
         let active = r#"{"slug": "foo", "active": true}"#;
@@ -276,7 +276,7 @@ mod tests {
         );
         assert!(!track_docs_ok(dir));
         setup(active, &[]);
-        std::fs::remove_dir_all(join(dir, "docs")).unwrap();
+        std::fs::remove_dir_all(dir.join("docs")).unwrap();
         assert!(!track_docs_ok(dir));
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -3,10 +3,11 @@
 use super::checks::Format::{FilesPattern, Kebab, OneOf, Uuid};
 use super::checks::{Allowed, Check, JSON_ROOT, q};
 use super::{FileLinter, Linter};
-use crate::config::{ConceptExercise, PracticeExercise, Status, TrackConfig};
-use crate::path::join;
+use crate::config::{ConceptExercise, ExerciseKind, PracticeExercise, Status, TrackConfig};
+use crate::error::Result;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 const STATUS: Check = Check::optional().format(OneOf(Allowed {
     values: &["wip", "beta", "active", "deprecated"],
@@ -382,7 +383,7 @@ fn check_practices(
         let msg = format!(
             "The following concepts exist in the `practices` array of a Practice Exercise in {}, \
              but do not exist in the top-level `concepts` array",
-            q(f.path)
+            q(&f.path.display().to_string())
         );
         f.warn(&msg, &not_in_concepts.join("\n"));
     }
@@ -393,8 +394,8 @@ fn check_practices(
                  Exercises, but can only appear at most 10 times",
                 q(c)
             );
-            let path = f.path;
-            f.warn(&format!("{msg}:"), path);
+            let path = f.path.display().to_string();
+            f.warn(&format!("{msg}:"), &path);
         }
     }
 }
@@ -528,7 +529,7 @@ fn check_practice_exercise_prerequisites(
     }
     let start = format!(
         "The following concepts exist in the `prerequisites` array of a Practice Exercise in {}, but",
-        q(f.path)
+        q(&f.path.display().to_string())
     );
     if !not_taught.is_empty() {
         let msg =
@@ -702,8 +703,8 @@ fn check_file_patterns_overlap(f: &mut FileLinter, t: &TrackConfig) {
 
 /// Performs the checks that involve more than one value, after decoding the
 /// track config.
-fn check_second_pass(f: &mut FileLinter, contents: &str) {
-    let t = TrackConfig::from_contents(contents);
+fn check_second_pass(f: &mut FileLinter, contents: &str) -> Result {
+    let t = TrackConfig::from_contents(contents)?;
     let concept_slugs: HashSet<&str> = t.concepts.iter().map(|c| c.slug.as_str()).collect();
     let (concept, practice) = (&t.exercises.concept, &t.exercises.practice);
     check_practices(f, practice, &concept_slugs);
@@ -736,6 +737,7 @@ fn check_second_pass(f: &mut FileLinter, contents: &str) {
     check_status_arrays(f, "Practice Exercise", &practice);
     check_slugs_and_foregone(f, &t);
     check_file_patterns_overlap(f, &t);
+    Ok(())
 }
 
 /// Returns the non-empty string `slug` values of the objects in the array at
@@ -760,17 +762,19 @@ fn slugs_in(data: &Value, keys: &[&str]) -> BTreeSet<String> {
 
 /// Checks that the exercise and concept directories match the slugs in the
 /// track config.
-fn check_dirs_in_sync(f: &mut FileLinter, track_dir: &str, data: &Value) {
-    for kind in ["concept", "practice"] {
+fn check_dirs_in_sync(f: &mut FileLinter, track_dir: &Path, data: &Value) {
+    let qp = |p: &Path| q(&p.display().to_string());
+    for kind in [ExerciseKind::Concept, ExerciseKind::Practice] {
+        let kind = kind.as_str();
         let slugs = slugs_in(data, &["exercises", kind]);
-        let dir = crate::path::join_all(&[track_dir, "exercises", kind]);
+        let dir = track_dir.join("exercises").join(kind);
         let dir_slugs: BTreeSet<String> = crate::fs::sorted_subdirs(&dir).into_iter().collect();
         for slug in dir_slugs.difference(&slugs) {
             f.fail(&format!(
                 "{} contains a directory named {}, which is not a `slug` in the array of {kind} exercises. \
                  Please add the exercise to that array. If the exercise is not ready to be shown on the \
                  website, please set its `status` value to \"wip\"",
-                q(&dir),
+                qp(&dir),
                 q(slug)
             ));
         }
@@ -779,18 +783,18 @@ fn check_dirs_in_sync(f: &mut FileLinter, track_dir: &str, data: &Value) {
                 "The {} {kind} exercise is missing its required files. Please create the {} directory with \
                  its required files",
                 q(slug),
-                q(&join(&dir, slug))
+                qp(&dir.join(slug))
             ));
         }
     }
     let slugs = slugs_in(data, &["concepts"]);
-    let dir = join(track_dir, "concepts");
+    let dir = track_dir.join("concepts");
     let dir_slugs: BTreeSet<String> = crate::fs::sorted_subdirs(&dir).into_iter().collect();
     for slug in dir_slugs.difference(&slugs) {
         f.fail(&format!(
             "{} contains a directory named {}, which is not a `slug` in the concepts array. Please add the \
              concept to that array",
-            q(&dir),
+            qp(&dir),
             q(slug)
         ));
     }
@@ -798,20 +802,21 @@ fn check_dirs_in_sync(f: &mut FileLinter, track_dir: &str, data: &Value) {
         f.fail(&format!(
             "The {} concept is missing its required files. Please create the {} directory with its required files",
             q(slug),
-            q(&join(&dir, slug))
+            qp(&dir.join(slug))
         ));
     }
 }
 
-pub fn check(l: &mut Linter, track_dir: &str) {
-    let path = join(track_dir, "config.json");
-    let data = l.parse_json_file(&path, false);
+pub fn check(l: &mut Linter, track_dir: &Path) -> Result {
+    let path = track_dir.join("config.json");
+    let Some(data) = l.parse_json_file(&path, false)? else {
+        return Ok(());
+    };
     let f = &mut l.file(&path);
     // Perform the second pass only if the track passes the first.
-    if let Some(data) = &data {
-        if satisfies_first_pass(f, data) {
-            check_second_pass(f, &crate::fs::read(&path));
-        }
-        check_dirs_in_sync(f, track_dir, data);
+    if satisfies_first_pass(f, &data) {
+        check_second_pass(f, &crate::fs::read(&path)?)?;
     }
+    check_dirs_in_sync(f, track_dir, &data);
+    Ok(())
 }

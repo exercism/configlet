@@ -1,6 +1,6 @@
 //! Parsing the command line.
 
-use crate::log;
+use crate::error::{Error, Result};
 use std::collections::BTreeSet;
 use std::io::Write;
 
@@ -8,7 +8,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shell {
-    Nil,
     Bash,
     Fish,
     Zsh,
@@ -88,8 +87,9 @@ pub struct SyncOptions {
 
 #[derive(Clone, Debug)]
 pub enum Action {
-    Nil,
-    Completion(Shell),
+    Help,
+    Version,
+    Completion(Option<Shell>),
     Config { prob_specs_dir: bool },
     Create(CreateOptions),
     Fmt(UpdateOptions),
@@ -103,7 +103,8 @@ pub enum Action {
 impl Action {
     fn name(&self) -> &'static str {
         match self {
-            Action::Nil => "nil",
+            Action::Help => "help",
+            Action::Version => "version",
             Action::Completion(_) => "completion",
             Action::Config { .. } => "config",
             Action::Create(_) => "create",
@@ -149,55 +150,40 @@ enum Opt {
     Num,
 }
 
-/// Each option, with its long name (lowercase, without dashes), and its short
-/// name (if any).
-const OPTS: [(Opt, &str, Option<char>); 21] = [
-    (Opt::Help, "help", Some('h')),
-    (Opt::Version, "version", None),
-    (Opt::TrackDir, "trackdir", Some('t')),
-    (Opt::Verbosity, "verbosity", Some('v')),
-    (Opt::Approach, "approach", None),
-    (Opt::Article, "article", None),
-    (Opt::ConceptExercise, "conceptexercise", None),
-    (Opt::PracticeExercise, "practiceexercise", None),
-    (Opt::Author, "author", Some('a')),
-    (Opt::Difficulty, "difficulty", Some('d')),
-    (Opt::Shell, "shell", Some('s')),
-    (Opt::ProbSpecsDir, "problemspecificationsdirectory", None),
-    (Opt::Exercise, "exercise", Some('e')),
-    (Opt::Update, "update", Some('u')),
-    (Opt::Yes, "yes", Some('y')),
-    (Opt::Offline, "offline", Some('o')),
-    (Opt::Docs, "docs", None),
-    (Opt::Filepaths, "filepaths", None),
-    (Opt::Metadata, "metadata", None),
-    (Opt::Tests, "tests", None),
-    (Opt::Num, "num", Some('n')),
+/// Each option, with its long name (lowercase, without dashes), its short
+/// name (if any), and whether it takes a value.
+const OPTS: [(Opt, &str, Option<char>, bool); 21] = [
+    (Opt::Help, "help", Some('h'), false),
+    (Opt::Version, "version", None, false),
+    (Opt::TrackDir, "trackdir", Some('t'), true),
+    (Opt::Verbosity, "verbosity", Some('v'), true),
+    (Opt::Approach, "approach", None, true),
+    (Opt::Article, "article", None, true),
+    (Opt::ConceptExercise, "conceptexercise", None, true),
+    (Opt::PracticeExercise, "practiceexercise", None, true),
+    (Opt::Author, "author", Some('a'), true),
+    (Opt::Difficulty, "difficulty", Some('d'), true),
+    (Opt::Shell, "shell", Some('s'), true),
+    (
+        Opt::ProbSpecsDir,
+        "problemspecificationsdirectory",
+        None,
+        false,
+    ),
+    (Opt::Exercise, "exercise", Some('e'), true),
+    (Opt::Update, "update", Some('u'), false),
+    (Opt::Yes, "yes", Some('y'), false),
+    (Opt::Offline, "offline", Some('o'), false),
+    (Opt::Docs, "docs", None, false),
+    (Opt::Filepaths, "filepaths", None, false),
+    (Opt::Metadata, "metadata", None, false),
+    (Opt::Tests, "tests", None, true),
+    (Opt::Num, "num", Some('n'), true),
 ];
 
-/// The options that take no value.
-const NO_VAL: [Opt; 9] = [
-    Opt::Help,
-    Opt::Version,
-    Opt::Update,
-    Opt::Yes,
-    Opt::Offline,
-    Opt::Docs,
-    Opt::Filepaths,
-    Opt::Metadata,
-    Opt::ProbSpecsDir,
-];
-
-fn long_no_vals() -> impl Iterator<Item = &'static str> {
+fn takes_no_value_short(c: char) -> bool {
     OPTS.iter()
-        .filter(|(o, _, _)| NO_VAL.contains(o))
-        .map(|(_, long, _)| *long)
-}
-
-fn short_no_vals() -> impl Iterator<Item = char> {
-    OPTS.iter()
-        .filter(|(o, _, _)| NO_VAL.contains(o))
-        .filter_map(|(_, _, short)| *short)
+        .any(|&(_, _, short, takes_value)| short == Some(c) && !takes_value)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -255,7 +241,7 @@ fn tokenize(params: &[String]) -> Vec<Token> {
                 if let Some(val) = rest.strip_prefix(['=', ':']) {
                     tokens.push(Token::Option(Kind::Short, key, val.into()));
                     break;
-                } else if c == '_' || short_no_vals().any(|s| s == c) {
+                } else if c == '_' || takes_no_value_short(c) {
                     tokens.push(Token::Option(Kind::Short, key, String::new()));
                 } else if !rest.is_empty() {
                     tokens.push(Token::Option(Kind::Short, key, rest.into()));
@@ -290,7 +276,11 @@ fn option_normalize(s: &str) -> String {
 /// such an option also takes no value.
 fn takes_no_value(key: &str) -> bool {
     let n = option_normalize(key);
-    let matches: Vec<&str> = long_no_vals().filter(|k| k.starts_with(&n)).collect();
+    let matches: Vec<&str> = OPTS
+        .iter()
+        .filter(|&&(_, long, _, takes_value)| !takes_value && long.starts_with(&n))
+        .map(|&(_, long, _, _)| long)
+        .collect();
     matches.len() == 1 || matches.contains(&n.as_str())
 }
 
@@ -313,45 +303,25 @@ fn format_opt(kind: Kind, key: &str, val: &str) -> String {
     }
 }
 
-fn first_line_len(s: &str) -> usize {
-    s.find('\n').unwrap_or(s.len())
-}
-
-pub fn help_text() -> String {
+fn help_text() -> String {
     format!("configlet {VERSION}\n{}", include_str!("help.txt"))
 }
 
-pub fn show_help(exit_code: i32) -> ! {
+pub fn show_help() {
+    print!("{}", help_text());
+    let _ = std::io::stdout().flush();
+}
+
+/// Writes a line of dashes and the help to stderr, after an error message.
+pub fn show_help_on_stderr() {
     let help = help_text();
-    if exit_code == 0 {
-        print!("{help}");
-        let _ = std::io::stdout().flush();
-    } else {
-        eprint!("\n{}\n\n{help}", "-".repeat(first_line_len(&help)));
-    }
-    std::process::exit(exit_code)
-}
-
-/// Writes an error message to stderr, followed by the help message, and exits with 1.
-pub fn show_error(msg: &str) -> ! {
-    write_error(msg);
-    show_help(1)
-}
-
-/// Writes an error message to stderr, and exits with 1.
-pub fn show_error_without_help(msg: &str) -> ! {
-    write_error(msg);
-    std::process::exit(1)
-}
-
-fn write_error(msg: &str) {
-    let prefix = log::red_stderr("Error: ");
-    eprintln!("{prefix}{msg}");
+    let first_line_len = help.find('\n').unwrap_or(help.len());
+    eprint!("\n{}\n\n{help}", "-".repeat(first_line_len));
 }
 
 /// Parses `val` as one of `values`, accepting any case, and the first letter
 /// of a value.
-fn parse_val<T: Copy>(kind: Kind, key: &str, val: &str, values: &[(&str, T)]) -> T {
+fn parse_val<T: Copy>(kind: Kind, key: &str, val: &str, values: &[(&str, T)]) -> Result<T> {
     let mut v = val.to_ascii_lowercase();
     if v.len() == 1
         && let Some((name, _)) = values.iter().find(|(name, _)| name.starts_with(&v))
@@ -360,12 +330,15 @@ fn parse_val<T: Copy>(kind: Kind, key: &str, val: &str, values: &[(&str, T)]) ->
     }
     let normalized = ident_normalize(&v);
     match values.iter().find(|(name, _)| *name == normalized) {
-        Some((_, t)) => *t,
-        None => show_error(&format!("invalid value for {}", format_opt(kind, key, val))),
+        Some((_, t)) => Ok(*t),
+        None => Err(Error::Usage(format!(
+            "invalid value for {}",
+            format_opt(kind, key, val)
+        ))),
     }
 }
 
-fn parse_option(kind: Kind, key: &str, val: &str) -> Opt {
+fn parse_option(kind: Kind, key: &str, val: &str) -> Result<Opt> {
     let mut normalized: String = key
         .chars()
         .filter(|c| !matches!(c, '-' | '_'))
@@ -373,20 +346,17 @@ fn parse_option(kind: Kind, key: &str, val: &str) -> Opt {
         .collect();
     if normalized.chars().count() == 1 {
         let c = normalized.chars().next();
-        if let Some((_, long, _)) = OPTS.iter().find(|(_, _, short)| *short == c) {
+        if let Some((_, long, _, _)) = OPTS.iter().find(|(_, _, short, _)| *short == c) {
             normalized = long.to_string();
         }
     }
-    match OPTS.iter().find(|(_, long, _)| *long == normalized) {
-        Some(&(opt, _, _)) => {
-            if val.is_empty() && !NO_VAL.contains(&opt) && opt != Opt::Tests {
-                show_error(&format!(
-                    "{} was given without a value",
-                    format_opt(kind, key, "")
-                ));
-            }
-            opt
-        }
+    match OPTS.iter().find(|(_, long, _, _)| *long == normalized) {
+        Some(&(Opt::Tests, ..)) => Ok(Opt::Tests),
+        Some(&(_, _, _, true)) if val.is_empty() => Err(Error::Usage(format!(
+            "{} was given without a value",
+            format_opt(kind, key, "")
+        ))),
+        Some(&(opt, ..)) => Ok(opt),
         None => {
             if normalized == "p" || normalized == "probspecsdir" {
                 eprintln!(
@@ -398,19 +368,23 @@ fn parse_option(kind: Kind, key: &str, val: &str) -> Opt {
                      your machine."
                 );
             }
-            show_error(&format!("invalid option: {}", format_opt(kind, key, "")))
+            Err(Error::Usage(format!(
+                "invalid option: {}",
+                format_opt(kind, key, "")
+            )))
         }
     }
 }
 
-fn parse_action(key: &str) -> Action {
+/// Parses a command name. Returns `None` for `nil`, which means no command.
+fn parse_action(key: &str) -> Result<Option<Action>> {
     let lower = key.to_ascii_lowercase();
     if lower == "help" {
-        show_help(0);
+        return Ok(Some(Action::Help));
     }
-    match ident_normalize(&lower).as_str() {
-        "nil" => Action::Nil,
-        "completion" => Action::Completion(Shell::Nil),
+    Ok(Some(match ident_normalize(&lower).as_str() {
+        "nil" => return Ok(None),
+        "completion" => Action::Completion(None),
         "config" => Action::Config {
             prob_specs_dir: false,
         },
@@ -422,10 +396,12 @@ fn parse_action(key: &str) -> Action {
         "sync" => Action::Sync(SyncOptions::default()),
         "uuid" => Action::Uuid(1),
         _ if lower == "format" => {
-            show_error(&format!("invalid command: '{key}'\nDid you mean 'fmt'?"))
+            return Err(Error::Usage(format!(
+                "invalid command: '{key}'\nDid you mean 'fmt'?"
+            )));
         }
-        _ => show_error(&format!("invalid command: '{key}'")),
-    }
+        _ => return Err(Error::Usage(format!("invalid command: '{key}'"))),
+    }))
 }
 
 /// Parses leading digits (ignoring underscores after a digit), saturating at
@@ -434,205 +410,155 @@ fn parse_saturated_natural(s: &str) -> Option<u64> {
     if !s.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    let mut n: u64 = 0;
-    for c in s.chars().take_while(|c| c.is_ascii_digit() || *c == '_') {
-        if let Some(d) = c.to_digit(10) {
-            n = n
-                .saturating_mul(10)
-                .saturating_add(d as u64)
-                .min(i64::MAX as u64);
-        }
-    }
-    Some(n)
+    let digits = s.chars().take_while(|c| c.is_ascii_digit() || *c == '_');
+    Some(digits.filter_map(|c| c.to_digit(10)).fold(0, |n: u64, d| {
+        n.saturating_mul(10)
+            .saturating_add(d.into())
+            .min(i64::MAX as u64)
+    }))
 }
 
-impl Conf {
-    fn handle_option(&mut self, kind: Kind, key: &str, val: &str) {
-        let opt = parse_option(kind, key, val);
-        match opt {
-            Opt::Help => show_help(0),
-            Opt::Version => {
-                println!("{VERSION}");
-                std::process::exit(0)
-            }
-            Opt::TrackDir => {
-                self.track_dir = val.to_string();
-                return;
-            }
-            Opt::Verbosity => {
-                use Verbosity::*;
-                self.verbosity = parse_val(
-                    kind,
-                    key,
-                    val,
-                    &[("quiet", Quiet), ("normal", Normal), ("detailed", Detailed)],
-                );
-                return;
-            }
-            _ => (),
-        }
-        let handled = match (&mut self.action, opt) {
-            (Action::Completion(shell), Opt::Shell) => {
-                use Shell::*;
-                *shell = parse_val(
-                    kind,
-                    key,
-                    val,
-                    &[("nil", Nil), ("bash", Bash), ("fish", Fish), ("zsh", Zsh)],
-                );
-                true
-            }
-            (Action::Config { prob_specs_dir }, Opt::ProbSpecsDir) => {
-                *prob_specs_dir = true;
-                true
-            }
-            (Action::Create(c), _) => {
-                match opt {
-                    Opt::Approach => c.approach = val.into(),
-                    Opt::Article => c.article = val.into(),
-                    Opt::Exercise => c.exercise = val.into(),
-                    Opt::ConceptExercise => c.concept_exercise = val.into(),
-                    Opt::PracticeExercise => c.practice_exercise = val.into(),
-                    Opt::Offline => c.offline = true,
-                    Opt::Author => c.author = val.into(),
-                    Opt::Difficulty => match parse_saturated_natural(val) {
-                        Some(n @ 1..=10) => c.difficulty = Some(n as i64),
-                        _ => show_error(&format!(
-                            "value for {} is not between  1 to 10: {val}",
-                            format_opt(kind, key, "")
-                        )),
-                    },
-                    _ => (),
-                }
-                matches!(
-                    opt,
-                    Opt::Approach
-                        | Opt::Article
-                        | Opt::Exercise
-                        | Opt::ConceptExercise
-                        | Opt::PracticeExercise
-                        | Opt::Offline
-                        | Opt::Author
-                        | Opt::Difficulty
-                )
-            }
-            (Action::Fmt(o) | Action::Generate(o), _) => {
-                match opt {
-                    Opt::Exercise => o.exercise = val.into(),
-                    Opt::Update => o.update = true,
-                    Opt::Yes => o.yes = true,
-                    _ => (),
-                }
-                matches!(opt, Opt::Exercise | Opt::Update | Opt::Yes)
-            }
-            (Action::Info { offline }, Opt::Offline) => {
-                *offline = true;
-                true
-            }
-            (Action::Sync(s), _) => {
-                match opt {
-                    Opt::Exercise => s.exercise = val.into(),
-                    Opt::Update => s.update = true,
-                    Opt::Yes => s.yes = true,
-                    Opt::Offline => s.offline = true,
-                    Opt::Tests => {
-                        s.tests = if val.is_empty() {
-                            TestsMode::Choose
-                        } else {
-                            use TestsMode::*;
-                            parse_val(
-                                kind,
-                                key,
-                                val,
-                                &[
-                                    ("choose", Choose),
-                                    ("include", Include),
-                                    ("exclude", Exclude),
-                                ],
-                            )
-                        };
-                        s.scope.insert(SyncKind::Tests);
-                    }
-                    Opt::Docs => drop(s.scope.insert(SyncKind::Docs)),
-                    Opt::Filepaths => drop(s.scope.insert(SyncKind::Filepaths)),
-                    Opt::Metadata => drop(s.scope.insert(SyncKind::Metadata)),
-                    _ => (),
-                }
-                matches!(
-                    opt,
-                    Opt::Exercise
-                        | Opt::Update
-                        | Opt::Yes
-                        | Opt::Offline
-                        | Opt::Tests
-                        | Opt::Docs
-                        | Opt::Filepaths
-                        | Opt::Metadata
-                )
-            }
-            (Action::Uuid(num), Opt::Num) => {
-                match parse_saturated_natural(val) {
-                    Some(n) if n >= 1 => *num = n,
-                    _ => show_error(&format!(
-                        "value for {} is not a positive integer: {val}",
-                        format_opt(kind, key, "")
-                    )),
-                }
-                true
-            }
-            _ => false,
+/// The command line as it is parsed. `action` is `None` until the command is known.
+struct Parser {
+    action: Option<Action>,
+    track_dir: String,
+    verbosity: Verbosity,
+}
+
+impl Parser {
+    fn option(&mut self, kind: Kind, key: &str, val: &str) -> Result {
+        let opt = parse_option(kind, key, val)?;
+        let invalid = |requirement: &str| {
+            Error::Usage(format!(
+                "value for {} is not {requirement}: {val}",
+                format_opt(kind, key, "")
+            ))
         };
-        if !handled {
-            let opt = format_opt(kind, key, "");
-            match self.action {
-                Action::Nil => show_error(&format!("invalid global option: {opt}")),
-                _ => show_error(&format!(
-                    "invalid option for '{}': {opt}",
-                    self.action.name()
-                )),
+        match (&mut self.action, opt) {
+            (_, Opt::Help) => self.action = Some(Action::Help),
+            (_, Opt::Version) => self.action = Some(Action::Version),
+            (_, Opt::TrackDir) => self.track_dir = val.into(),
+            (_, Opt::Verbosity) => {
+                use Verbosity::*;
+                let values = [("quiet", Quiet), ("normal", Normal), ("detailed", Detailed)];
+                self.verbosity = parse_val(kind, key, val, &values)?;
+            }
+            (Some(Action::Completion(shell)), Opt::Shell) => {
+                use Shell::*;
+                let values = [
+                    ("nil", None),
+                    ("bash", Some(Bash)),
+                    ("fish", Some(Fish)),
+                    ("zsh", Some(Zsh)),
+                ];
+                *shell = parse_val(kind, key, val, &values)?;
+            }
+            (Some(Action::Config { prob_specs_dir }), Opt::ProbSpecsDir) => *prob_specs_dir = true,
+            (Some(Action::Create(c)), Opt::Approach) => c.approach = val.into(),
+            (Some(Action::Create(c)), Opt::Article) => c.article = val.into(),
+            (Some(Action::Create(c)), Opt::Exercise) => c.exercise = val.into(),
+            (Some(Action::Create(c)), Opt::ConceptExercise) => c.concept_exercise = val.into(),
+            (Some(Action::Create(c)), Opt::PracticeExercise) => c.practice_exercise = val.into(),
+            (Some(Action::Create(c)), Opt::Offline) => c.offline = true,
+            (Some(Action::Create(c)), Opt::Author) => c.author = val.into(),
+            (Some(Action::Create(c)), Opt::Difficulty) => match parse_saturated_natural(val) {
+                Some(n @ 1..=10) => c.difficulty = Some(n as i64),
+                _ => return Err(invalid("between  1 to 10")),
+            },
+            (Some(Action::Fmt(o) | Action::Generate(o)), Opt::Exercise) => o.exercise = val.into(),
+            (Some(Action::Fmt(o) | Action::Generate(o)), Opt::Update) => o.update = true,
+            (Some(Action::Fmt(o) | Action::Generate(o)), Opt::Yes) => o.yes = true,
+            (Some(Action::Info { offline }), Opt::Offline) => *offline = true,
+            (Some(Action::Sync(s)), Opt::Exercise) => s.exercise = val.into(),
+            (Some(Action::Sync(s)), Opt::Update) => s.update = true,
+            (Some(Action::Sync(s)), Opt::Yes) => s.yes = true,
+            (Some(Action::Sync(s)), Opt::Offline) => s.offline = true,
+            (Some(Action::Sync(s)), Opt::Tests) => {
+                use TestsMode::*;
+                let values = [
+                    ("choose", Choose),
+                    ("include", Include),
+                    ("exclude", Exclude),
+                ];
+                s.tests = match val {
+                    "" => Choose,
+                    _ => parse_val(kind, key, val, &values)?,
+                };
+                s.scope.insert(SyncKind::Tests);
+            }
+            (Some(Action::Sync(s)), Opt::Docs) => drop(s.scope.insert(SyncKind::Docs)),
+            (Some(Action::Sync(s)), Opt::Filepaths) => drop(s.scope.insert(SyncKind::Filepaths)),
+            (Some(Action::Sync(s)), Opt::Metadata) => drop(s.scope.insert(SyncKind::Metadata)),
+            (Some(Action::Uuid(num)), Opt::Num) => match parse_saturated_natural(val) {
+                Some(n) if n >= 1 => *num = n,
+                _ => return Err(invalid("a positive integer")),
+            },
+            (None, _) => {
+                let opt = format_opt(kind, key, "");
+                return Err(Error::Usage(format!("invalid global option: {opt}")));
+            }
+            (Some(action), _) => {
+                let opt = format_opt(kind, key, "");
+                let name = action.name();
+                return Err(Error::Usage(format!("invalid option for '{name}': {opt}")));
             }
         }
+        Ok(())
     }
 }
 
-/// Parses the given command line parameters. Exits on invalid input, or
-/// after showing the help or version.
-pub fn parse(params: &[String]) -> Conf {
-    let mut conf = Conf {
-        action: Action::Nil,
+/// Parses the given command line parameters. A `--help` or `--version`
+/// option ends the parsing.
+pub fn parse(params: &[String]) -> Result<Conf> {
+    let mut p = Parser {
+        action: None,
         track_dir: current_dir(),
         verbosity: Verbosity::Normal,
     };
     for token in tokenize(params) {
         match token {
-            Token::Argument(arg) => {
-                if let Action::Nil = conf.action {
-                    conf.action = parse_action(&arg);
-                } else {
-                    show_error(&format!(
+            Token::Argument(arg) => match &p.action {
+                None => p.action = parse_action(&arg)?,
+                Some(action) => {
+                    return Err(Error::Usage(format!(
                         "invalid argument for command '{}': '{arg}'",
-                        conf.action.name()
-                    ));
+                        action.name()
+                    )));
                 }
-            }
-            Token::Option(kind, key, val) => conf.handle_option(kind, &key, &val),
+            },
+            Token::Option(kind, key, val) => p.option(kind, &key, &val)?,
+        }
+        if let Some(Action::Help | Action::Version) = p.action {
+            break;
         }
     }
-    match &mut conf.action {
-        Action::Nil => show_help(0),
-        Action::Completion(Shell::Nil) => {
-            show_error("Please choose a shell. For example: `configlet completion -s bash`")
+    let action = match p.action {
+        None => Action::Help,
+        Some(Action::Completion(None)) => {
+            return Err(Error::Usage(
+                "Please choose a shell. For example: `configlet completion -s bash`".into(),
+            ));
         }
-        Action::Config {
+        Some(Action::Config {
             prob_specs_dir: false,
-        } => show_error(
-            "Please choose an option. The available options for 'config' are:\n      \
-             --problem-specifications-directory",
-        ),
-        Action::Sync(s) if s.scope.is_empty() => s.scope = SyncKind::ALL.into(),
-        _ => (),
-    }
-    conf
+        }) => {
+            return Err(Error::Usage(
+                "Please choose an option. The available options for 'config' are:\n      \
+                 --problem-specifications-directory"
+                    .into(),
+            ));
+        }
+        Some(Action::Sync(mut s)) if s.scope.is_empty() => {
+            s.scope = SyncKind::ALL.into();
+            Action::Sync(s)
+        }
+        Some(action) => action,
+    };
+    Ok(Conf {
+        action,
+        track_dir: p.track_dir,
+        verbosity: p.verbosity,
+    })
 }
 
 pub fn current_dir() -> String {

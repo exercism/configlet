@@ -2,9 +2,11 @@
 //! it finds, and returns true if it found none.
 
 use super::FileLinter;
+use crate::fs::normalize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
+use std::path::{MAIN_SEPARATOR, Path, is_separator};
 
 pub const JSON_ROOT: &str = "the top-level JSON element";
 
@@ -368,8 +370,8 @@ impl FileLinter<'_> {
                      It contains `%{{` but not the terminating `}}` character:",
                     q(s)
                 );
-                let path = self.path;
-                self.warn(&msg, path);
+                let path = self.path.display().to_string();
+                self.warn(&msg, &path);
                 true
             }
             Format::AnalyzerTag => self.is_analyzer_tag(s, context, annotation),
@@ -436,7 +438,7 @@ impl FileLinter<'_> {
         data: &Value,
         key: &str,
         context: &str,
-        dir: &str,
+        dir: &Path,
         required: bool,
     ) -> bool {
         let check = if required {
@@ -454,8 +456,12 @@ impl FileLinter<'_> {
         let mut seen = HashSet::new();
         for item in data[key].as_array().into_iter().flatten() {
             let relative = item.as_str().unwrap_or_default();
-            let absolute = crate::path::join(dir, relative);
-            if !crate::path::file_exists(&absolute) {
+            let absolute = normalize(dir.join(relative.trim_start_matches(is_separator)));
+            if !absolute.is_file() {
+                let mut absolute = absolute.display().to_string();
+                if relative.ends_with(is_separator) {
+                    absolute.push(MAIN_SEPARATOR);
+                }
                 let msg = format!(
                     "The {} array contains value {} but {} could not be found",
                     q(context),

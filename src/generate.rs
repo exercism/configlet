@@ -3,9 +3,10 @@
 
 use crate::cli::UpdateOptions;
 use crate::config::TrackConfig;
+use crate::error::{Error, Result};
 use crate::log::{self, RED, colored};
-use crate::path::{dir_exists, file_exists, join, join_all, relative};
 use std::collections::HashMap;
+use std::path::Path;
 
 const WHITESPACE: [char; 6] = [' ', '\t', '\x0b', '\r', '\n', '\x0c'];
 
@@ -79,38 +80,37 @@ fn alter_headings(s: &str, link_defs: &mut Vec<String>, h2: &str) -> String {
 }
 
 /// Prints an error about the template at `path` to stderr.
-fn write_error(description: &str, path: &str) {
+fn write_error(description: &str, path: &Path) {
     eprintln!(
         "{}",
         colored(&format!("{description}:"), RED, *log::COLOR_STDERR)
     );
-    eprintln!("{path}\n");
+    eprintln!("{}\n", path.display());
 }
 
 fn concept_introduction(
-    track_dir: &str,
+    track_dir: &Path,
     slug: &str,
-    template_path: &str,
+    template_path: &Path,
     link_defs: &mut Vec<String>,
     h2: &str,
-) -> String {
-    let concept_dir = join_all(&[track_dir, "concepts", slug]);
-    if !dir_exists(&concept_dir) {
-        write_error(
-            &format!("Directory {concept_dir} not found for concept '{slug}'"),
-            template_path,
+) -> Result<String> {
+    let concept_dir = track_dir.join("concepts").join(slug);
+    if !concept_dir.is_dir() {
+        let msg = format!(
+            "Directory {} not found for concept '{slug}'",
+            concept_dir.display()
         );
-        std::process::exit(1);
+        write_error(&msg, template_path);
+        return Err(Error::Failed);
     }
-    let path = join(&concept_dir, "introduction.md");
-    if !file_exists(&path) {
-        write_error(
-            &format!("File {path} not found for concept '{slug}'"),
-            template_path,
-        );
-        std::process::exit(1);
+    let path = concept_dir.join("introduction.md");
+    if !path.is_file() {
+        let msg = format!("File {} not found for concept '{slug}'", path.display());
+        write_error(&msg, template_path);
+        return Err(Error::Failed);
     }
-    alter_headings(&crate::fs::read(&path), link_defs, h2)
+    Ok(alter_headings(&crate::fs::read(&path)?, link_defs, h2))
 }
 
 /// Matches a placeholder like `%{concept:some-slug}` at `i`, allowing spaces
@@ -158,11 +158,11 @@ fn scan_placeholder(s: &[u8], i: &mut usize) -> Option<String> {
 
 /// Returns the `introduction.md` contents for the template at `template_path`.
 fn generate_introduction(
-    track_dir: &str,
-    template_path: &str,
+    track_dir: &Path,
+    template_path: &Path,
     names: &HashMap<String, String>,
-) -> String {
-    let content = crate::fs::read(template_path);
+) -> Result<String> {
+    let content = crate::fs::read(template_path)?;
     let b = content.as_bytes();
     let mut result: Vec<u8> = Vec::with_capacity(1024);
     let mut heading_level = 1;
@@ -183,13 +183,11 @@ fn generate_introduction(
                     &format!("Concept '{slug}' does not exist in track config.json"),
                     template_path,
                 );
-                std::process::exit(1);
+                return Err(Error::Failed);
             };
             let h2 = if heading_level == 2 { "" } else { name };
-            result.extend_from_slice(
-                concept_introduction(track_dir, &slug, template_path, &mut link_defs, h2)
-                    .as_bytes(),
-            );
+            let intro = concept_introduction(track_dir, &slug, template_path, &mut link_defs, h2)?;
+            result.extend_from_slice(intro.as_bytes());
         } else if i < b.len() {
             if starts_with_at(b, i, "\n#") {
                 heading_level = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
@@ -209,7 +207,7 @@ fn generate_introduction(
             result.push('\n');
         }
     }
-    result
+    Ok(result)
 }
 
 /// Returns the name of a directory, without any extension.
@@ -220,30 +218,33 @@ fn name_without_extension(dir: &str) -> &str {
     }
 }
 
-pub fn generate(track_dir: &str, opts: &UpdateOptions) {
+pub fn generate(track_dir: &Path, opts: &UpdateOptions) -> Result {
     let track_config =
-        TrackConfig::from_contents(&crate::fs::read(&join(track_dir, "config.json")));
+        TrackConfig::from_contents(&crate::fs::read(&track_dir.join("config.json"))?)?;
     let names: HashMap<String, String> = track_config
         .concepts
         .into_iter()
         .map(|c| (c.slug, c.name))
         .collect();
-    let exercises_dir = join_all(&[track_dir, "exercises", "concept"]);
+    let exercises_dir = track_dir.join("exercises").join("concept");
     let mut to_write = vec![];
     for slug in crate::fs::sorted_subdirs(&exercises_dir) {
         if !opts.exercise.is_empty() && opts.exercise != name_without_extension(&slug) {
             continue;
         }
-        let template_path = join_all(&[&exercises_dir, &slug, ".docs", "introduction.md.tpl"]);
-        if !file_exists(&template_path) {
+        let template_path = exercises_dir
+            .join(&slug)
+            .join(".docs")
+            .join("introduction.md.tpl");
+        if !template_path.is_file() {
             continue;
         }
-        let generated = generate_introduction(track_dir, &template_path, &names);
-        let path = template_path.trim_end_matches(".tpl").to_string();
-        let relative = relative(&path, track_dir);
-        if !file_exists(&path) {
+        let generated = generate_introduction(track_dir, &template_path, &names)?;
+        let path = template_path.with_extension("");
+        let relative = path.strip_prefix(track_dir).unwrap_or(&path).display();
+        if !path.is_file() {
             log::normal(format!("Missing: {relative}"));
-        } else if std::fs::read(&path).is_ok_and(|c| c == generated.as_bytes()) {
+        } else if crate::fs::has_contents(&path, &generated) {
             log::detailed(format!("Up-to-date: {relative}"));
             continue;
         } else {
@@ -259,20 +260,20 @@ pub fn generate(track_dir: &str, opts: &UpdateOptions) {
             format!("The `{}`", opts.exercise)
         };
         log::normal(format!("{wording} introduction file is up-to-date!"));
-        return;
+        return Ok(());
     }
     let s = if opts.exercise.is_empty() { "s" } else { "" };
-    if !opts.update
-        || !(opts.yes || crate::prompt::confirm(&format!("Generate (update) the above file{s}")))
-    {
-        std::process::exit(1);
+    let question = format!("Generate (update) the above file{s}");
+    if !crate::prompt::should_update(opts.update, opts.yes, &question)? {
+        return Err(Error::Failed);
     }
     for (path, contents) in &to_write {
-        log::detailed(format!("Generating: {path}"));
-        crate::fs::write(path, contents);
+        log::detailed(format!("Generating: {}", path.display()));
+        crate::fs::write(path, contents)?;
     }
     let s = if to_write.len() > 1 { "s" } else { "" };
     log::normal(format!("Generated {} file{s}", to_write.len()));
+    Ok(())
 }
 
 #[cfg(test)]

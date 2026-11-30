@@ -1,18 +1,17 @@
 //! `configlet create`: add a new exercise, approach or article.
 
 use crate::cli::{CreateOptions, SyncKind, SyncOptions, TestsMode, Verbosity};
-use crate::config::to_pretty_json;
 use crate::config::*;
+use crate::error::{Error, Result};
 use crate::log;
-use crate::path::{dir_exists, file_exists, join, join_all};
 use crate::probspecs::ProbSpecsDir;
-use crate::sync::metadata::{UpstreamMetadata, parse_metadata_toml};
+use crate::sync::metadata::UpstreamMetadata;
 use crate::sync::{sync_impl, to_filepaths};
 use crate::uuid::new_uuid;
+use std::path::{Path, PathBuf};
 
-fn fail(msg: &str) -> ! {
-    eprintln!("{msg}");
-    std::process::exit(1)
+fn fail<T>(msg: impl Into<String>) -> Result<T> {
+    Err(Error::Message(msg.into()))
 }
 
 fn kebab_to_title_case(slug: &str) -> String {
@@ -34,109 +33,118 @@ fn kebab_to_title_case(slug: &str) -> String {
     result
 }
 
-/// Returns the directory of the exercise `slug` on the track, exiting if it
-/// does not exist.
-fn exercise_dir(track_dir: &str, slug: &str) -> String {
-    let track_config_path = join(track_dir, "config.json");
-    let track_config: TrackConfig = parse_file(&track_config_path);
-    let slugs = track_config.exercises.slugs("", &track_config_path);
-    let kind = if slugs.concept.iter().any(|s| s == slug) {
-        "concept"
-    } else if slugs.practice.iter().any(|s| s == slug) {
-        "practice"
-    } else {
-        fail(&format!(
+/// Returns the track config and its path.
+fn read_track_config(track_dir: &Path) -> Result<(TrackConfig, PathBuf)> {
+    let path = track_dir.join("config.json");
+    Ok((TrackConfig::read(&path)?, path))
+}
+
+/// Returns the directory of the exercise `slug` on the track.
+fn exercise_dir(track_dir: &Path, slug: &str) -> Result<PathBuf> {
+    let (track_config, path) = read_track_config(track_dir)?;
+    let slugs = track_config.exercises.slugs("", &path)?;
+    let Some((kind, _)) = slugs.iter().find(|&(_, s)| s == slug) else {
+        return fail(format!(
             "The `-e, --exercise` option was used to specify an exercise slug, but `{slug}` is not an slug in the \
-             track config:\n{track_config_path}"
-        ))
+             track config:\n{}",
+            path.display()
+        ));
     };
-    join_all(&[track_dir, "exercises", kind, slug])
+    Ok(track_dir.join("exercises").join(kind.as_str()).join(slug))
 }
 
-/// Creates the files of an approach or article, unless they already exist.
-fn create_approach_or_article(dir: &str, slug: &str, snippet: &str, title: &str) {
-    let slug_dir = join(dir, slug);
-    crate::fs::create_dir(&slug_dir);
-    let content_path = join(&slug_dir, "content.md");
-    if !file_exists(&content_path) {
-        crate::fs::write(&content_path, format!("# {title}\n\n"));
-    }
-    let snippet_path = join(&slug_dir, snippet);
-    if !file_exists(&snippet_path) {
-        crate::fs::write(&snippet_path, "");
-    }
-}
-
-fn create_approach(slug: &str, exercise: &str, exercise_dir: &str) {
-    let dir = join(exercise_dir, ".approaches");
-    crate::fs::create_dir(&dir);
-    let config_path = join(&dir, "config.json");
-    let mut config: ApproachesConfig = if file_exists(&config_path) {
-        parse_file(&config_path)
-    } else {
-        Default::default()
-    };
+/// Adds an approach or article to the exercise, and creates its files.
+/// Leaves anything that already exists as it is.
+fn create_document(kind: DocumentKind, slug: &str, exercise: &str, exercise_dir: &Path) -> Result {
+    let dir = exercise_dir.join(kind.dir());
+    crate::fs::create_dir(&dir)?;
+    let config_path = dir.join("config.json");
     let title = kebab_to_title_case(slug);
-    if !config.approaches.iter().any(|a| a.slug == slug) {
-        config.approaches.push(Approach {
-            uuid: new_uuid(),
-            slug: slug.into(),
-            title: title.clone(),
-            ..Default::default()
-        });
-        crate::fs::write(&config_path, to_pretty_json(&config));
-    }
-    create_approach_or_article(&dir, slug, "snippet.txt", &title);
-    println!("Created approach '{slug}' for the exercise '{exercise}'.");
-}
-
-fn create_article(slug: &str, exercise: &str, exercise_dir: &str) {
-    let dir = join(exercise_dir, ".articles");
-    crate::fs::create_dir(&dir);
-    let config_path = join(&dir, "config.json");
-    let mut config: ArticlesConfig = if file_exists(&config_path) {
-        parse_file(&config_path)
-    } else {
-        Default::default()
+    let new_uuid = new_uuid()?;
+    let contents = match kind {
+        DocumentKind::Approaches => {
+            let mut config: ApproachesConfig = parse_file_if_present(&config_path)?;
+            let exists = config.approaches.iter().any(|a| a.slug == slug);
+            (!exists).then(|| {
+                config.approaches.push(Approach {
+                    uuid: new_uuid,
+                    slug: slug.into(),
+                    title: title.clone(),
+                    ..Default::default()
+                });
+                to_pretty_json(&config)
+            })
+        }
+        DocumentKind::Articles => {
+            let mut config: ArticlesConfig = parse_file_if_present(&config_path)?;
+            let exists = config.articles.iter().any(|a| a.slug == slug);
+            (!exists).then(|| {
+                config.articles.push(Article {
+                    uuid: new_uuid,
+                    slug: slug.into(),
+                    title: title.clone(),
+                    ..Default::default()
+                });
+                to_pretty_json(&config)
+            })
+        }
     };
-    let title = kebab_to_title_case(slug);
-    if !config.articles.iter().any(|a| a.slug == slug) {
-        config.articles.push(Article {
-            uuid: new_uuid(),
-            slug: slug.into(),
-            title: title.clone(),
-            ..Default::default()
-        });
-        crate::fs::write(&config_path, to_pretty_json(&config));
+    if let Some(contents) = contents {
+        crate::fs::write(&config_path, contents)?;
     }
-    create_approach_or_article(&dir, slug, "snippet.md", &title);
-    println!("Created article '{slug}' for the exercise '{exercise}'.");
-}
-
-/// Returns the track config, after checking that it has no exercise `slug`.
-fn track_config_without_exercise(track_dir: &str, slug: &str) -> (TrackConfig, String) {
-    let path = join(track_dir, "config.json");
-    let track_config: TrackConfig = parse_file(&path);
-    let slugs = track_config.exercises.slugs("", &path);
-    for (kind, slugs) in [("concept", &slugs.concept), ("practice", &slugs.practice)] {
-        if slugs.iter().any(|s| s == slug) {
-            fail(&format!(
-                "There already is a {kind} exercise with `{slug}` as the slug in the track config:\n{path}"
-            ));
+    let slug_dir = dir.join(slug);
+    crate::fs::create_dir(&slug_dir)?;
+    let files = [
+        ("content.md", format!("# {title}\n\n")),
+        (kind.snippet(), String::new()),
+    ];
+    for (file, contents) in files {
+        let path = slug_dir.join(file);
+        if !path.is_file() {
+            crate::fs::write(&path, contents)?;
         }
     }
-    (track_config, path)
+    println!(
+        "Created {} '{slug}' for the exercise '{exercise}'.",
+        kind.name()
+    );
+    Ok(())
+}
+
+/// Parses the JSON file at `path`, or returns the default if there is no file.
+fn parse_file_if_present<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    if path.is_file() {
+        parse_file(path)
+    } else {
+        Ok(T::default())
+    }
+}
+
+/// Returns the track config and its path, after checking that it has no
+/// exercise `slug`.
+fn track_config_without_exercise(track_dir: &Path, slug: &str) -> Result<(TrackConfig, PathBuf)> {
+    let (track_config, path) = read_track_config(track_dir)?;
+    let slugs = track_config.exercises.slugs("", &path)?;
+    if let Some((kind, _)) = slugs.iter().find(|&(_, s)| s == slug) {
+        return fail(format!(
+            "There already is a {} exercise with `{slug}` as the slug in the track config:\n{}",
+            kind.as_str(),
+            path.display()
+        ));
+    }
+    Ok((track_config, path))
 }
 
 /// Creates the exercise files: syncs the docs, filepaths, metadata and tests,
 /// creates the files from the track's file patterns, and sets the author.
 fn create_files(
     opts: &CreateOptions,
-    track_dir: &str,
+    track_dir: &Path,
     slug: &str,
     track_config: &TrackConfig,
     kind: ExerciseKind,
-) {
+    prob_specs: ProbSpecsDir,
+) -> Result {
     log::with_verbosity(Verbosity::Quiet, || {
         let sync_opts = SyncOptions {
             exercise: slug.into(),
@@ -146,51 +154,63 @@ fn create_files(
             scope: SyncKind::ALL.into(),
             tests: TestsMode::Include,
         };
-        sync_impl(track_dir, &sync_opts);
+        sync_impl(track_dir, &sync_opts, Some(prob_specs))?;
 
-        let exercise_dir = join_all(&[track_dir, "exercises", kind.as_str(), slug]);
+        let exercise_dir = track_dir.join("exercises").join(kind.as_str()).join(slug);
         let f = &track_config.files;
-        let example = if kind == ExerciseKind::Concept {
-            &f.exemplar
-        } else {
-            &f.example
+        let example = match kind {
+            ExerciseKind::Concept => &f.exemplar,
+            ExerciseKind::Practice => &f.example,
         };
         for patterns in [&f.solution, &f.test, &f.editor, &f.invalidator, example] {
             for file in to_filepaths(patterns, slug) {
-                crate::fs::write(&join(&exercise_dir, &file), "");
+                crate::fs::write(&exercise_dir.join(file), "")?;
             }
         }
 
         if !opts.author.is_empty() {
-            let config_path = join_all(&[&exercise_dir, ".meta", "config.json"]);
-            let mut config = ExerciseConfig::parse_file(kind, &config_path);
+            let config_path = exercise_dir.join(".meta").join("config.json");
+            let mut config = ExerciseConfig::parse_file(kind, &config_path)?;
             config.authors_mut().push(opts.author.clone());
-            crate::fs::write(&config_path, config.to_pretty_json());
+            crate::fs::write(&config_path, config.to_pretty_json())?;
         }
-    });
+        Ok(())
+    })
 }
 
-fn create_concept_exercise(opts: &CreateOptions, track_dir: &str) {
+fn create_concept_exercise(opts: &CreateOptions, track_dir: &Path) -> Result {
     let slug = &opts.concept_exercise;
-    let (mut track_config, path) = track_config_without_exercise(track_dir, slug);
-    let prob_specs_dir = ProbSpecsDir::new(opts.offline);
-    if dir_exists(&join_all(&[prob_specs_dir.path(), "exercises", slug])) {
-        fail(&format!(
+    let (mut track_config, path) = track_config_without_exercise(track_dir, slug)?;
+    let prob_specs = ProbSpecsDir::new(opts.offline)?;
+    if prob_specs.exercises_dir().join(slug).is_dir() {
+        return fail(format!(
             "There already is an exercise with `{slug}` as the slug in the problem specifications repo"
         ));
     }
     track_config.exercises.concept.push(ConceptExercise {
         slug: slug.clone(),
         name: title_case_words(&slug.replace('-', " ")),
-        uuid: new_uuid(),
+        uuid: new_uuid()?,
         ..Default::default()
     });
-    crate::fs::write(&path, track_config.to_pretty_json());
-    let docs_dir = join_all(&[track_dir, "exercises", "concept", slug, ".docs"]);
-    crate::fs::write(&join(&docs_dir, "introduction.md"), "");
-    crate::fs::write(&join(&docs_dir, "instructions.md"), "");
-    create_files(opts, track_dir, slug, &track_config, ExerciseKind::Concept);
+    crate::fs::write(&path, track_config.to_pretty_json())?;
+    let docs_dir = track_dir
+        .join("exercises")
+        .join("concept")
+        .join(slug)
+        .join(".docs");
+    crate::fs::write(&docs_dir.join("introduction.md"), "")?;
+    crate::fs::write(&docs_dir.join("instructions.md"), "")?;
+    create_files(
+        opts,
+        track_dir,
+        slug,
+        &track_config,
+        ExerciseKind::Concept,
+        prob_specs,
+    )?;
     log::normal(format!("Created concept exercise '{slug}'."));
+    Ok(())
 }
 
 /// Capitalizes the first letter of each word, like Nim's `unicode.title`.
@@ -208,13 +228,13 @@ fn title_case_words(s: &str) -> String {
     result
 }
 
-fn create_practice_exercise(opts: &CreateOptions, track_dir: &str) {
+fn create_practice_exercise(opts: &CreateOptions, track_dir: &Path) -> Result {
     let slug = &opts.practice_exercise;
-    let (mut track_config, path) = track_config_without_exercise(track_dir, slug);
-    let prob_specs_dir = ProbSpecsDir::new(opts.offline);
-    let metadata_path = join_all(&[prob_specs_dir.path(), "exercises", slug, "metadata.toml"]);
-    let metadata = if file_exists(&metadata_path) {
-        parse_metadata_toml(&metadata_path)
+    let (mut track_config, path) = track_config_without_exercise(track_dir, slug)?;
+    let prob_specs = ProbSpecsDir::new(opts.offline)?;
+    let metadata_path = prob_specs.exercises_dir().join(slug).join("metadata.toml");
+    let metadata = if metadata_path.is_file() {
+        UpstreamMetadata::read(&metadata_path)?
     } else {
         UpstreamMetadata {
             title: slug.clone(),
@@ -224,62 +244,64 @@ fn create_practice_exercise(opts: &CreateOptions, track_dir: &str) {
     track_config.exercises.practice.push(PracticeExercise {
         slug: slug.clone(),
         name: metadata.title,
-        uuid: new_uuid(),
+        uuid: new_uuid()?,
         difficulty: opts.difficulty.unwrap_or(1),
         ..Default::default()
     });
-    crate::fs::write(&path, track_config.to_pretty_json());
-    crate::fs::write(
-        &join_all(&[
-            track_dir,
-            "exercises",
-            "practice",
-            slug,
-            ".docs",
-            "instructions.md",
-        ]),
-        "",
-    );
-    create_files(opts, track_dir, slug, &track_config, ExerciseKind::Practice);
+    crate::fs::write(&path, track_config.to_pretty_json())?;
+    let docs_dir = track_dir
+        .join("exercises")
+        .join("practice")
+        .join(slug)
+        .join(".docs");
+    crate::fs::write(&docs_dir.join("instructions.md"), "")?;
+    create_files(
+        opts,
+        track_dir,
+        slug,
+        &track_config,
+        ExerciseKind::Practice,
+        prob_specs,
+    )?;
     log::normal(format!("Created practice exercise '{slug}'."));
+    Ok(())
 }
 
-pub fn create(track_dir: &str, opts: &CreateOptions) {
+pub fn create(track_dir: &Path, opts: &CreateOptions) -> Result {
     if !opts.approach.is_empty() || !opts.article.is_empty() {
-        let is_approach = !opts.approach.is_empty();
-        let what = if is_approach { "approach" } else { "article" };
+        let (kind, slug) = if opts.approach.is_empty() {
+            (DocumentKind::Articles, &opts.article)
+        } else {
+            (DocumentKind::Approaches, &opts.approach)
+        };
         if opts.exercise.is_empty() {
-            fail(&format!(
-                "Please specify an exercise to create an {what} for, using --exercise <slug>"
+            return fail(format!(
+                "Please specify an exercise to create an {} for, using --exercise <slug>",
+                kind.name()
             ));
         }
-        if is_approach && !opts.article.is_empty() {
-            fail("Both --approach and --article were provided. Please specify only one.");
+        if kind == DocumentKind::Approaches && !opts.article.is_empty() {
+            return fail("Both --approach and --article were provided. Please specify only one.");
         }
         if opts.difficulty.is_some() {
-            fail(if is_approach {
-                "The difficulty argument is not supported for approaches"
-            } else {
-                "The difficulty argument is not supported for articles"
-            });
+            return fail(format!(
+                "The difficulty argument is not supported for {}",
+                kind.key()
+            ));
         }
-        let dir = exercise_dir(track_dir, &opts.exercise);
-        if is_approach {
-            create_approach(&opts.approach, &opts.exercise, &dir);
-        } else {
-            create_article(&opts.article, &opts.exercise, &dir);
-        }
+        let dir = exercise_dir(track_dir, &opts.exercise)?;
+        create_document(kind, slug, &opts.exercise, &dir)
     } else if !opts.concept_exercise.is_empty() {
         if opts.difficulty.is_some() {
-            fail("The difficulty argument is not supported for concept exercises");
+            return fail("The difficulty argument is not supported for concept exercises");
         }
-        create_concept_exercise(opts, track_dir);
+        create_concept_exercise(opts, track_dir)
     } else if !opts.practice_exercise.is_empty() {
-        create_practice_exercise(opts, track_dir);
+        create_practice_exercise(opts, track_dir)
     } else {
         fail(
             "Please specify `--practice-exercise <slug>`, `--concept-exercise <slug>`, `--article <slug>` or \
              `--approach <slug>`",
-        );
+        )
     }
 }

@@ -1,11 +1,11 @@
 //! Populating empty `files` values in exercise `.meta/config.json` files from
 //! the patterns in the track `config.json` file.
 
-use super::{padding, user_says_yes};
-use crate::cli::{SyncKind, SyncOptions};
-use crate::config::{ExerciseConfig, ExerciseKind, ExerciseSlugs, FilePatterns};
+use super::{Context, padding};
+use crate::cli::SyncKind;
+use crate::config::{ExerciseConfig, FilePatterns};
+use crate::error::Result;
 use crate::log;
-use crate::path::{dir_exists, file_exists, join, join_all};
 
 fn kebab_to_camel_or_pascal(slug: &str, capitalize_first: bool) -> String {
     let mut result = String::with_capacity(slug.len());
@@ -92,54 +92,43 @@ pub fn update(e: &mut ExerciseConfig, patterns: &FilePatterns, slug: &str) {
 /// or has an empty `files` value that has a pattern in the track config.
 /// Populates those values if `--update` was passed and the user confirms.
 /// Returns true if the filepaths are synced afterwards.
-pub fn check_or_update(
-    opts: &SyncOptions,
-    slugs: &ExerciseSlugs,
-    patterns: &FilePatterns,
-    practice_dir: &str,
-    concept_dir: &str,
-) -> bool {
-    let mut to_write: Vec<(String, ExerciseConfig)> = Vec::new();
+pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
+    let patterns = &ctx.patterns;
+    let mut to_write = Vec::new();
     let mut synced = true;
-    let kinds = [
-        (ExerciseKind::Concept, &slugs.concept, concept_dir),
-        (ExerciseKind::Practice, &slugs.practice, practice_dir),
-    ];
-    for (kind, slugs, dir) in kinds {
-        for slug in slugs {
-            let meta_dir = join_all(&[dir, slug, ".meta"]);
-            let path = join(&meta_dir, "config.json");
-            if file_exists(&path) {
-                let mut config = ExerciseConfig::parse_file(kind, &path);
-                if has_synced_filepaths(&mut config, patterns) {
-                    log::detailed(format!("[skip] filepaths: up-to-date: {slug}"));
-                } else {
-                    log::normal(format!("[warn] filepaths: unsynced: {}{slug}", padding()));
-                    synced = false;
-                    update(&mut config, patterns, slug);
-                    to_write.push((path, config));
-                }
+    for (kind, slug) in ctx.slugs.iter() {
+        let meta_dir = ctx.exercise_dir(kind, slug).join(".meta");
+        let path = meta_dir.join("config.json");
+        if path.is_file() {
+            let mut config = ExerciseConfig::parse_file(kind, &path)?;
+            if has_synced_filepaths(&mut config, patterns) {
+                log::detailed(format!("[skip] filepaths: up-to-date: {slug}"));
+                continue;
+            }
+            log::normal(format!("[warn] filepaths: unsynced: {}{slug}", padding()));
+            synced = false;
+            update(&mut config, patterns, slug);
+            to_write.push((path, config));
+        } else {
+            if meta_dir.is_dir() {
+                log::normal(format!(
+                    "[warn] filepaths: missing .meta/config.json: {slug}"
+                ));
             } else {
-                if dir_exists(&meta_dir) {
-                    log::normal(format!(
-                        "[warn] filepaths: missing .meta/config.json: {slug}"
-                    ));
-                } else {
-                    log::normal(format!("[warn] filepaths: missing .meta directory: {slug}"));
-                }
-                synced = false;
-                if opts.update {
-                    let mut config = ExerciseConfig::new(kind);
-                    update(&mut config, patterns, slug);
-                    to_write.push((path, config));
-                }
+                log::normal(format!("[warn] filepaths: missing .meta directory: {slug}"));
+            }
+            synced = false;
+            if ctx.opts.update {
+                let mut config = ExerciseConfig::new(kind);
+                update(&mut config, patterns, slug);
+                to_write.push((path, config));
             }
         }
     }
 
-    if opts.update && !to_write.is_empty() && (opts.yes || user_says_yes(SyncKind::Filepaths)) {
+    if !to_write.is_empty() && ctx.should_update(SyncKind::Filepaths)? {
         for (path, config) in &to_write {
-            crate::fs::write(path, config.to_pretty_json());
+            crate::fs::write(path, config.to_pretty_json())?;
         }
         let s = if to_write.len() > 1 { "s" } else { "" };
         log::normal(format!(
@@ -148,12 +137,13 @@ pub fn check_or_update(
         ));
         synced = true;
     }
-    synced
+    Ok(synced)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ExerciseKind;
     use crate::config::{
         ConceptExerciseConfig, ConceptExerciseFiles, PracticeExerciseConfig, PracticeExerciseFiles,
     };

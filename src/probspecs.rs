@@ -1,18 +1,12 @@
 //! The cached clone of the problem-specifications repo, and its test cases.
 
-use crate::cli::{show_error, show_error_without_help};
-use crate::git::{clone_exercism_repo, git, git_check};
+use crate::error::{Error, Result};
+use crate::git::{clone_exercism_repo, run_in};
 use crate::log;
-use crate::path::join_all;
 use serde_json::Value;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
 
-pub struct ProbSpecsDir(String);
-
-/// Set to true after the first update of the cache, so that we update it at
-/// most once per run.
-static UPDATED: AtomicBool = AtomicBool::new(false);
+pub struct ProbSpecsDir(PathBuf);
 
 /// Returns the user's cache directory, following the same rules as Nim's
 /// `getCacheDir`.
@@ -32,9 +26,9 @@ fn user_cache_dir() -> PathBuf {
 
 impl ProbSpecsDir {
     /// Returns the location of configlet's cached clone of problem-specifications.
-    pub fn cache_dir() -> String {
-        let base = user_cache_dir().display().to_string();
-        join_all(&[&base, "exercism", "configlet", "problem-specifications"])
+    pub fn cache_dir() -> PathBuf {
+        let dir = user_cache_dir().join("exercism/configlet/problem-specifications");
+        crate::fs::normalize(dir)
     }
 
     /// A placeholder, for when the sync scope does not use problem-specifications.
@@ -45,63 +39,57 @@ impl ProbSpecsDir {
     /// Returns the cached problem-specifications directory, after checking
     /// that it is valid. Unless `offline` is true, clones it if it does not
     /// exist, or else updates it.
-    pub fn new(offline: bool) -> Self {
+    pub fn new(offline: bool) -> Result<Self> {
         let dir = Self::cache_dir();
-        if crate::path::dir_exists(&dir) {
-            validate(&dir, offline);
+        if dir.is_dir() {
+            validate(&dir, offline)?;
         } else if offline {
-            eprintln!(
+            return Err(Error::Message(format!(
                 "Error: --offline was passed, but there is no cached 'problem-specifications' repo at:\n  \
                  '{}'\n\
                  Please run once without --offline to clone 'problem-specifications' to that location.\n\n\
                  If you currently have no (or limited) network connectivity, but you do have a local\n\
                  'problem-specifications' elsewhere, you can copy it to the above location and then\n\
                  use it with --offline.",
-                dir
-            );
-            std::process::exit(1);
+                dir.display()
+            )));
         } else {
-            if let Err(e) = std::fs::create_dir_all(crate::path::parent(&dir)) {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
+            if let Some(parent) = dir.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| Error::Message(format!("Error: {e}")))?;
             }
-            clone_exercism_repo("problem-specifications", &dir);
+            clone_exercism_repo("problem-specifications", &dir)?;
         }
-        ProbSpecsDir(dir)
+        Ok(ProbSpecsDir(dir))
     }
 
-    pub fn path(&self) -> &str {
-        &self.0
+    pub fn exercises_dir(&self) -> PathBuf {
+        self.0.join("exercises")
     }
-}
 
-/// Runs `git` in `dir`, and exits if it fails.
-fn git_in(dir: &str, args: &[&str], msg: &str) -> String {
-    let mut all = vec!["-C", dir];
-    all.extend_from_slice(args);
-    git_check_or_exit(&all, args, msg)
-}
-
-fn git_check_or_exit(args: &[&str], shown_args: &[&str], msg: &str) -> String {
-    if msg.is_empty() {
-        // The error message shows the command without `-C <dir>`.
-        let (output, code) = git(args);
-        if code == 0 {
-            return output;
+    /// Returns the canonical test cases of the exercise `slug`, or nothing
+    /// if it has no canonical data.
+    pub fn canonical_tests(&self, slug: &str) -> Result<Vec<ProbSpecsTestCase>> {
+        let path = self.exercises_dir().join(slug).join("canonical-data.json");
+        if !path.is_file() {
+            return Ok(vec![]);
         }
-        eprintln!("{output}");
-        eprintln!("Error when running `git {}`", shown_args.join(" "));
-        show_error("")
+        let mut cases = vec![];
+        serde_json::from_str(&crate::fs::read(&path)?)
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|j| flatten(j, "", &mut cases))
+            .map_err(Error::Usage)?;
+        Ok(cases)
     }
-    git_check(args, msg).unwrap_or_else(|()| show_error(""))
 }
 
 /// Returns the name of the remote in `dir` that points to `location` at `host`.
-pub fn name_of_remote(dir: &str, host: &str, location: &str) -> String {
+fn name_of_remote(dir: &Path, host: &str, location: &str) -> Result<String> {
+    let d = dir.display();
     let msg = format!(
-        "could not run `git remote -v` in the cached problem-specifications directory: '{dir}'"
+        "could not run `git remote -v` in the cached problem-specifications directory: '{d}'"
     );
-    let remotes = git_in(dir, &["remote", "-v"], &msg);
+    let remotes = run_in(dir, &["remote", "-v"], &msg)?;
     for line in remotes.lines() {
         // A line is like "origin\thttps://github.com/exercism/problem-specifications (fetch)".
         let line = line.trim_start();
@@ -111,89 +99,86 @@ pub fn name_of_remote(dir: &str, host: &str, location: &str) -> String {
         let (name, rest) = line.split_at(name_len);
         let url = rest.trim_start().strip_suffix("fetch)").unwrap_or_default();
         if !name.is_empty() && url.contains(host) && url.contains(location) {
-            return name.to_string();
+            return Ok(name.to_string());
         }
     }
-    show_error(&format!(
+    Err(Error::Usage(format!(
         "there is no remote that points to '{location}' at '{host}' in the cached \
-         problem-specifications directory: '{dir}'"
-    ))
+         problem-specifications directory: '{d}'"
+    )))
 }
 
-/// Exits with an error if `dir` is not a valid problem-specifications repo
+/// Returns an error if `dir` is not a valid problem-specifications repo
 /// that is up to date with upstream.
-fn validate(dir: &str, offline: bool) {
+fn validate(dir: &Path, offline: bool) -> Result {
     const MAIN: &str = "main";
-    let d = dir;
+    let d = dir.display();
     log::detailed(format!("Using cached 'problem-specifications' dir: {d}"));
 
     // Check the root commit. A shallow clone is not supported.
-    let root_commit = git_in(
+    let root_commit = run_in(
         dir,
         &["rev-list", "--max-parents=0", "HEAD"],
         &format!(
             "the directory at the cached problem-specifications location is not a git repository: '{d}'"
         ),
-    );
+    )?;
     if root_commit != "8ba81069dab8e96a53630f3e51446487b6ec9212\n" {
-        show_error(&format!(
+        return Err(Error::Usage(format!(
             "the git repo at the cached problem-specifications location has an unexpected initial commit: '{d}'"
-        ));
+        )));
     }
 
-    // Exit if the working directory is not clean (allowing untracked files).
-    git_in(
+    // Return an error if the working directory is not clean (allowing untracked files).
+    run_in(
         dir,
         &["diff-index", "--quiet", "HEAD"],
         &format!("the cached problem-specifications working directory is not clean: '{d}'"),
-    );
+    )?;
 
     if offline {
         // With `--offline`, don't checkout `main`. This lets a power user
         // checkout an older commit in the cached repo.
-        git_in(
+        run_in(
             dir,
             &["merge-base", "--is-ancestor", "HEAD", MAIN],
             &format!("the checked-out commit is not on the '{MAIN}'branch: '{d}'"),
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    git_in(
+    run_in(
         dir,
         &["checkout", MAIN],
         &format!(
             "failed to checkout '{MAIN}' in the cached problem-specifications directory: '{d}'"
         ),
-    );
+    )?;
     // Don't assume that the remote is named 'origin'.
-    let remote = name_of_remote(dir, "github.com", "exercism/problem-specifications");
+    let remote = name_of_remote(dir, "github.com", "exercism/problem-specifications")?;
 
-    if !UPDATED.swap(true, Ordering::Relaxed) {
-        log::normal("Updating cached 'problem-specifications' data...");
-        let fetch_msg =
-            format!("failed to fetch '{MAIN}' in problem-specifications directory: '{d}'");
-        let fetch_args = ["-C", dir, "fetch", "--quiet", &remote, MAIN];
-        if git_check(&fetch_args, &fetch_msg).is_err() {
-            let format = "commit %H%nAuthor:     %an <%ae>%nCommitDate: %cD%n%n    %s";
-            let commit = git_in(dir, &["log", "-n1", &format!("--format={format}")], "");
-            let commit: Vec<String> = commit.trim().lines().map(|l| format!("    {l}")).collect();
-            show_error_without_help(&format!(
-                "Unable to update the problem-specifications cache.\n\n\
-                 You can either:\n\n\
-                 - ensure that you have network connectivity, and run the same configlet command again\n\
-                 - or add the '--offline' option to skip updating the cache\n\n\
-                 The most recent commit in the problem-specifications cache is:\n\n{}",
-                commit.join("\n")
-            ));
-        }
+    log::normal("Updating cached 'problem-specifications' data...");
+    let fetch_msg = format!("failed to fetch '{MAIN}' in problem-specifications directory: '{d}'");
+    if run_in(dir, &["fetch", "--quiet", &remote, MAIN], &fetch_msg).is_err() {
+        let format = "commit %H%nAuthor:     %an <%ae>%nCommitDate: %cD%n%n    %s";
+        let commit = run_in(dir, &["log", "-n1", &format!("--format={format}")], "")?;
+        let commit: Vec<String> = commit.trim().lines().map(|l| format!("    {l}")).collect();
+        return Err(Error::Fatal(format!(
+            "Unable to update the problem-specifications cache.\n\n\
+             You can either:\n\n\
+             - ensure that you have network connectivity, and run the same configlet command again\n\
+             - or add the '--offline' option to skip updating the cache\n\n\
+             The most recent commit in the problem-specifications cache is:\n\n{}",
+            commit.join("\n")
+        )));
     }
 
-    git_in(
+    run_in(
         dir,
         &["merge", "--ff-only", &format!("{remote}/{MAIN}")],
         &format!("failed to merge '{MAIN}' in problem-specifications directory: '{d}'"),
-    );
+    )?;
+    Ok(())
 }
 
 /// A test case in a `canonical-data.json` file.
@@ -211,8 +196,8 @@ fn flatten(
     mut node: Value,
     prefix: &str,
     cases: &mut Vec<ProbSpecsTestCase>,
-) -> Result<(), String> {
-    let get_str = |node: &Value, key: &str| -> Result<String, String> {
+) -> std::result::Result<(), String> {
+    let get_str = |node: &Value, key: &str| -> std::result::Result<String, String> {
         node.get(key)
             .map(|v| v.as_str().unwrap_or_default().to_string())
             .ok_or_else(|| format!("key not found: {key}"))
@@ -244,21 +229,6 @@ fn flatten(
     Ok(())
 }
 
-/// Returns the canonical test cases for the problem-specifications exercise
-/// `slug`, or nothing if it has no canonical data.
-pub fn canonical_tests(dir: &str, slug: &str) -> Vec<ProbSpecsTestCase> {
-    let path = join_all(&[dir, "exercises", slug, "canonical-data.json"]);
-    if !crate::path::file_exists(&path) {
-        return vec![];
-    }
-    let mut cases = vec![];
-    serde_json::from_str(&crate::fs::read(&path))
-        .map_err(|e| format!("{path}: {e}"))
-        .and_then(|j| flatten(j, "", &mut cases))
-        .unwrap_or_else(|e| show_error(&e));
-    cases
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,9 +237,11 @@ mod tests {
     fn canonical_test_cases() {
         let (dir, _guard) =
             crate::test_support::prob_specs("daf620d47ed905409564dec5fa9610664e294bde");
-        let slugs = crate::fs::sorted_subdirs(&format!("{dir}/exercises"));
+        let dir = ProbSpecsDir(dir.into());
+        let slugs = crate::fs::sorted_subdirs(&dir.exercises_dir());
         assert!(slugs.len() >= 116);
-        let accumulate = canonical_tests(&dir, "accumulate");
+        let canonical_tests = |slug| dir.canonical_tests(slug).unwrap();
+        let accumulate = canonical_tests("accumulate");
         assert!(accumulate.len() >= 5);
         let expected = r#"{"uuid": "64d97c14-36dd-44a8-9621-2cecebd6ed23", "description": "accumulate empty",
             "property": "accumulate", "input": {"list": [], "accumulator": "(x) => x * x"}, "expected": []}"#;
@@ -277,7 +249,7 @@ mod tests {
             accumulate[0].json,
             serde_json::from_str::<Value>(expected).unwrap()
         );
-        let acronym = canonical_tests(&dir, "acronym");
+        let acronym = canonical_tests("acronym");
         assert!(acronym.len() >= 9);
         let expected = r#"{"uuid": "1e22cceb-c5e4-4562-9afe-aef07ad1eaf4", "description": "basic",
             "property": "abbreviate", "input": {"phrase": "Portable Network Graphics"}, "expected": "PNG"}"#;
@@ -286,7 +258,7 @@ mod tests {
             serde_json::from_str::<Value>(expected).unwrap()
         );
         // Each description includes the descriptions of the enclosing groups.
-        let high_scores = canonical_tests(&dir, "high-scores");
+        let high_scores = canonical_tests("high-scores");
         assert!(
             high_scores.iter().any(
                 |c| c.description == "Top 3 scores -> Personal top three from a list of scores"

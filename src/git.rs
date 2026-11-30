@@ -1,12 +1,14 @@
 //! Running `git`.
 
+use crate::error::{Error, Result};
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Runs `git` with `args`, and returns its stdout and stderr interleaved, and
-/// its exit code.
-pub fn git(args: &[&str]) -> (String, i32) {
-    let run = || -> std::io::Result<(String, i32)> {
+/// Runs `git` with `args`, and returns its stdout and stderr interleaved,
+/// and whether it succeeded.
+fn git(args: &[&str]) -> Result<(String, bool)> {
+    let run = || -> std::io::Result<(String, bool)> {
         let (mut reader, writer) = std::io::pipe()?;
         let mut child = Command::new("git")
             .args(args)
@@ -16,21 +18,22 @@ pub fn git(args: &[&str]) -> (String, i32) {
             .spawn()?;
         let mut output = String::new();
         reader.read_to_string(&mut output)?;
-        let code = child.wait()?.code().unwrap_or(-1);
+        let success = child.wait()?.success();
         if !output.is_empty() && !output.ends_with('\n') {
             output.push('\n');
         }
-        Ok((output, code))
+        Ok((output, success))
     };
-    run().unwrap_or_else(|e| crate::cli::show_error(&e.to_string()))
+    run().map_err(|e| Error::Usage(e.to_string()))
 }
 
-/// Runs `git` with `args`, and returns its output if it exits with 0.
-/// Otherwise, prints its output and `msg` (or the command) to stderr, and
-/// returns an error.
-pub fn git_check(args: &[&str], msg: &str) -> Result<String, ()> {
-    let (output, code) = git(args);
-    if code == 0 {
+/// Runs `git` with `args` in `dir`, and returns its output. If it fails,
+/// prints its output and `msg` (or the command), and returns an error.
+pub fn run_in(dir: &Path, args: &[&str], msg: &str) -> Result<String> {
+    let dir_str = dir.to_string_lossy();
+    let all: Vec<&str> = ["-C", &dir_str].iter().chain(args).copied().collect();
+    let (output, success) = git(&all)?;
+    if success {
         return Ok(output);
     }
     eprintln!("{output}");
@@ -39,19 +42,25 @@ pub fn git_check(args: &[&str], msg: &str) -> Result<String, ()> {
     } else {
         eprintln!("{msg}");
     }
-    Err(())
+    Err(Error::Usage(String::new()))
 }
 
-/// Clones the Exercism repo named `repo_name` to `dest`. Exits if the clone fails.
-pub fn clone_exercism_repo(repo_name: &str, dest: &str) {
+/// Clones the Exercism repo named `repo_name` to `dest`.
+pub fn clone_exercism_repo(repo_name: &str, dest: &Path) -> Result {
     let url = format!("https://github.com/exercism/{repo_name}");
     eprint!("Cloning {url}... ");
-    let (output, code) = git(&["clone", "--single-branch", "--", &url, dest]);
-    if code == 0 {
-        eprintln!("success");
-    } else {
+    let (output, success) = git(&[
+        "clone",
+        "--single-branch",
+        "--",
+        &url,
+        &dest.to_string_lossy(),
+    ])?;
+    if !success {
         eprintln!("failure");
         eprintln!("{output}");
-        std::process::exit(1);
+        return Err(Error::Failed);
     }
+    eprintln!("success");
+    Ok(())
 }

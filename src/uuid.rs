@@ -1,30 +1,29 @@
 //! `configlet uuid`: output new version 4 UUIDs.
 
+use crate::error::{Error, Result};
 use crate::log;
 use std::io::Write;
 
 /// Returns a version 4 UUID, using the system's secure random number generator.
-pub fn new_uuid() -> String {
+pub fn new_uuid() -> Result<String> {
     let mut b = [0u8; 16];
-    if getrandom::fill(&mut b).is_err() {
-        eprintln!("uuid: error: failed to read from the system CSPRNG");
-        std::process::exit(1);
-    }
+    getrandom::fill(&mut b)
+        .map_err(|_| Error::Message("uuid: error: failed to read from the system CSPRNG".into()))?;
     b[6] = (b[6] & 0x0f) | 0x40; // Set the version to 4.
     b[8] = (b[8] & 0x3f) | 0x80; // Set the variant to 1.
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!(
+    Ok(format!(
         "{}-{}-{}-{}-{}",
         &hex[..8],
         &hex[8..12],
         &hex[12..16],
         &hex[16..20],
         &hex[20..]
-    )
+    ))
 }
 
 /// Writes `n` UUIDs to stdout, up to a maximum of 1000.
-pub fn uuid(n: u64) {
+pub fn uuid(n: u64) -> Result {
     const MAX: u64 = 1000;
     if n > MAX {
         log::normal(format!(
@@ -32,8 +31,11 @@ pub fn uuid(n: u64) {
         ));
         log::normal(format!("Outputting {MAX} UUIDs:"));
     }
-    let output: String = (0..n.min(MAX)).map(|_| new_uuid() + "\n").collect();
+    let output = (0..n.min(MAX))
+        .map(|_| new_uuid().map(|u| u + "\n"))
+        .collect::<Result<String>>()?;
     let _ = std::io::stdout().write_all(output.as_bytes());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -44,7 +46,7 @@ mod tests {
 
     #[test]
     fn uuids_are_valid_and_distinct() {
-        let uuids: HashSet<String> = (0..1000).map(|_| new_uuid()).collect();
+        let uuids: HashSet<String> = (0..1000).map(|_| new_uuid().unwrap()).collect();
         assert_eq!(uuids.len(), 1000);
         assert!(uuids.iter().all(|u| is_uuid_v4(u)));
     }
