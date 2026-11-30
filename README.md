@@ -478,3 +478,45 @@ To create the clone, run a command such as `configlet sync` without `--offline`.
 ## Contributing
 
 Bug reports and pull requests are welcome on GitHub at <https://github.com/exercism/configlet>.
+
+## Building and testing (Go version)
+
+This branch is a rewrite of configlet in Go, for comparison with the Nim version.
+It aims to behave exactly like configlet 4.0.3, plus the `config` command from `main`.
+
+To build configlet, install Go 1.22 or later and run:
+
+```shell
+go build -o configlet .
+```
+
+Go builds a statically linked binary.
+For a smaller binary, strip the symbol table with `go build -ldflags="-s -w" -o configlet .`.
+
+To run the tests:
+
+```shell
+go test ./...
+```
+
+Most tests in the repo root build configlet and run the binary against real track repos at fixed commits.
+The tests clone those repos (and `problem-specifications`) into `testdata/repos`, so the first run needs network access and takes longer.
+To run the same tests against another configlet binary, such as a release, set `CONFIGLET_BINARY` to its path.
+
+The code lives in `internal/`, with one package per command and a few shared packages:
+
+- `cli` reads the command line.
+- `jsonv` parses JSON while keeping the order of keys, and decodes track files into Go structs.
+- `config` holds the track and exercise config types, and writes them in the canonical format.
+- `ui` writes output and reads answers to prompts.
+
+### Dependencies
+
+configlet uses two packages outside the standard library:
+
+- [`github.com/BurntSushi/toml`](https://github.com/BurntSushi/toml) parses the `tests.toml` and `metadata.toml` files.
+  The standard library has no TOML parser.
+- [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) checks whether stdin and stdout are terminals.
+  configlet needs this to decide whether to use color and whether it can prompt the user.
+
+configlet doesn't use `encoding/json`, because it needs to keep the order of keys in a JSON object, report parse errors with a line and column, and read config files the same lenient way as earlier versions (for example, it accepts a trailing comma when formatting).

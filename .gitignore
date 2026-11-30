@@ -27,3 +27,9 @@ tests/.test_nim_track_repo/
 nimble.develop
 nimble.paths
 nimbledeps/
+
+# Ignore the repos cloned by the tests
+testdata/repos/
+
+# Ignore the built binary
+/configlet
