@@ -19,11 +19,10 @@
 # Ignore IDE files
 .vscode/
 
-# Ignore temporary repos
+# Ignore the build directory
+/target/
+
+# Ignore the repos and the cache directory created by the tests
+tests/.cache/
 tests/.test_elixir_track_repo/
 tests/.test_nim_track_repo/
-
-# Ignore user-specific Nimble files
-nimble.develop
-nimble.paths
-nimbledeps/

@@ -1,0 +1,21 @@
+{
+  "introduction": {
+    "authors": []
+  },
+  "approaches": [
+    {
+      "uuid": "x",
+      "slug": "one",
+      "title": "One",
+      "blurb": "b",
+      "authors": [
+        "a"
+      ],
+      "tags": {
+        "not": [
+          "uses:x"
+        ]
+      }
+    }
+  ]
+}

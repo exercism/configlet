@@ -1,0 +1,123 @@
+{
+  "language": "Foo",
+  "slug": "Foo_Lang",
+  "active": true,
+  "blurb": "  ",
+  "version": 2,
+  "status": {
+    "concept_exercises": true,
+    "test_runner": true,
+    "representer": "no"
+  },
+  "online_editor": {
+    "indent_style": "tabs",
+    "indent_size": 9
+  },
+  "test_runner": {
+    "average_run_time": 2.5
+  },
+  "files": {
+    "solution": [
+      "%{snake_slug}.foo",
+      "%{bad}.foo"
+    ],
+    "test": [
+      "%{snake_slug}.foo",
+      "test%{kebab_slug"
+    ],
+    "example": [
+      "x",
+      "x"
+    ]
+  },
+  "exercises": {
+    "concept": [
+      {
+        "slug": "a",
+        "name": "A",
+        "uuid": "11111111-1111-4111-8111-111111111111",
+        "concepts": [
+          "x"
+        ],
+        "prerequisites": [
+          "y"
+        ]
+      },
+      {
+        "slug": "b",
+        "name": "B",
+        "uuid": "11111111-1111-4111-8111-111111111111",
+        "concepts": [
+          "y"
+        ],
+        "prerequisites": [
+          "x"
+        ],
+        "status": "beta"
+      },
+      {
+        "slug": "Cee",
+        "name": "",
+        "uuid": "not-a-uuid",
+        "concepts": [],
+        "prerequisites": [],
+        "status": "unknown"
+      }
+    ],
+    "practice": [
+      {
+        "slug": "hello-world",
+        "name": "Hello World",
+        "uuid": "22222222-2222-4222-8222-222222222222",
+        "practices": [],
+        "prerequisites": [
+          "x"
+        ],
+        "difficulty": 0,
+        "status": "wip"
+      },
+      {
+        "slug": "bob",
+        "name": "Bob",
+        "uuid": "33333333-3333-4333-8333-333333333333",
+        "practices": [
+          "x",
+          "x"
+        ],
+        "prerequisites": [],
+        "difficulty": 1,
+        "status": "deprecated"
+      },
+      5
+    ],
+    "foregone": [
+      "bob",
+      "Bad"
+    ]
+  },
+  "concepts": [
+    {
+      "uuid": "44444444-4444-4444-8444-444444444444",
+      "slug": "x",
+      "name": "X",
+      "tags": {
+        "all": [
+          "paradigm:x",
+          "foo"
+        ]
+      }
+    }
+  ],
+  "key_features": [
+    {
+      "icon": "nope",
+      "title": "A title that is far too long",
+      "content": "c"
+    }
+  ],
+  "tags": [
+    "paradigm/functional",
+    "paradigm/functional",
+    "typing/none"
+  ]
+}

@@ -1,0 +1,185 @@
+The lint command is under development.
+To check your track using the latest linting rules,
+please regularly update configlet and re-run this command.
+
+The `slug` value is `Foo_Lang`, but it must be a lowercase and kebab-case string:
+{track}/config.json
+
+The value of `blurb` is a whitespace-only string:
+{track}/config.json
+
+The value of `version` is 2, but it must be 3:
+{track}/config.json
+
+The value of `status.representer` is `"no"`, but it must be a bool:
+{track}/config.json
+
+The `status.analyzer` key is missing:
+{track}/config.json
+
+The value of `online_editor.indent_style` is `tabs`, but it must be one of {"tab", "space"}:
+{track}/config.json
+
+The value of `online_editor.indent_size` is 9, but it must be between 0 and 8 (inclusive):
+{track}/config.json
+
+A `files.solution` value is `%{bad}.foo`, which is not a valid file pattern. Allowed placeholders are: %{snake_slug}, %{kebab_slug}, %{camel_slug}, and %{pascal_slug}:
+{track}/config.json
+
+Warning: A `files.test` value is `test%{kebab_slug`, which contains a possible malformed placeholder. It contains `%{` but not the terminating `}` character:
+{track}/config.json
+
+The `files.example` array contains duplicate `x` values:
+{track}/config.json
+
+The value of `test_runner.average_run_time` is `2.5`, but it must be an integer:
+{track}/config.json
+
+A `exercises.concept.uuid` value is `11111111-1111-4111-8111-111111111111`, which is not unique on the track:
+{track}/config.json
+
+The `exercises.concept.slug` value is `Cee`, but it must be a lowercase and kebab-case string:
+{track}/config.json
+
+The value of `exercises.concept.name` is a zero-length string:
+{track}/config.json
+
+A `exercises.concept.uuid` value is `not-a-uuid`, which is not a lowercased version 4 UUID:
+{track}/config.json
+
+The value of `exercises.concept.status` is `unknown`, but it must be one of {"beta", "deprecated", "wip", "active"}:
+{track}/config.json
+
+The value of `exercises.practice.difficulty` is 0, but it must be between 1 and 10 (inclusive):
+{track}/config.json
+
+The `exercises.practice.practices` array contains duplicate `x` values:
+{track}/config.json
+
+The value of `exercises.practice` is not an object:
+{track}/config.json
+
+The `exercises.foregone` array contains `Bad`, but every value must be lowercase and kebab-case:
+{track}/config.json
+
+The `foo` tag does not match the expected format: "<category>:<value>":
+{track}/config.json
+
+The `key_features` array has length 1, but it must have length of exactly 6:
+{track}/config.json
+The `key_features` array has length 1, but it must have length of exactly 6:The key features succinctly describe the most important features
+of the language to promote the language to potential students.
+Exactly 6 key features must be specified.
+
+For more information on key features see:
+https://exercism.org/docs/building/tracks/config-json#h-key-features
+
+The `tags` array contains duplicate `paradigm/functional` values:
+{track}/config.json
+The `tags` array contains duplicate `paradigm/functional` values:Tracks are annotated with tags to allow searching for tracks with certain tags.
+Tags must be chosen from our list of supported tags.
+Tags should be selected based on the general usage of their language.
+For more information on tags and the list of supported tags see:
+https://exercism.org/docs/building/tracks/config-json#h-tags
+
+The `tags` array contains `typing/none`, which is not one of the allowed values:
+{track}/config.json
+The `tags` array contains `typing/none`, which is not one of the allowed values:Tracks are annotated with tags to allow searching for tracks with certain tags.
+Tags must be chosen from our list of supported tags.
+Tags should be selected based on the general usage of their language.
+For more information on tags and the list of supported tags see:
+https://exercism.org/docs/building/tracks/config-json#h-tags
+
+The `Cee` concept exercise is missing its required files. Please create the `{track}/exercises/concept/Cee` directory with its required files:
+{track}/config.json
+
+The `a` concept exercise is missing its required files. Please create the `{track}/exercises/concept/a` directory with its required files:
+{track}/config.json
+
+The `b` concept exercise is missing its required files. Please create the `{track}/exercises/concept/b` directory with its required files:
+{track}/config.json
+
+`{track}/exercises/practice` contains a directory named `extra`, which is not a `slug` in the array of practice exercises. Please add the exercise to that array. If the exercise is not ready to be shown on the website, please set its `status` value to "wip":
+{track}/config.json
+
+The `hello-world` practice exercise is missing its required files. Please create the `{track}/exercises/practice/hello-world` directory with its required files:
+{track}/config.json
+
+Missing file:
+{track}/exercises/practice/bob/.docs/instructions.md
+
+Missing file:
+{track}/concepts/x/introduction.md
+
+JSON parsing error:
+{track}/concepts/x/links.json(1, 37) Error: found trailing comma. ] or array item expected
+
+The `authors` array is empty:
+{track}/concepts/x/.meta/config.json
+
+The value of `blurb` is a zero-length string:
+{track}/exercises/practice/bob/.meta/config.json
+
+The `source_url` value is `ftp://x`, but it must be a valid URL:
+{track}/exercises/practice/bob/.meta/config.json
+
+The `authors` array contains duplicate `a` values:
+{track}/exercises/practice/bob/.meta/config.json
+
+The `files.test` array is empty:
+{track}/exercises/practice/bob/.meta/config.json
+
+The value of `files.example` is `null`, but it must be an array:
+{track}/exercises/practice/bob/.meta/config.json
+
+The value of `test_runner` is `"yes"`, but it must be a bool:
+{track}/exercises/practice/bob/.meta/config.json
+
+The value of `representer.version` is 0, but it must be between 1 and 1000 (inclusive):
+{track}/exercises/practice/bob/.meta/config.json
+
+The `icon` value is `Bad Icon`, but it must be a lowercase and kebab-case string:
+{track}/exercises/practice/bob/.meta/config.json
+
+Missing file:
+{track}/exercises/practice/extra/.meta/config.json
+
+The `introduction.authors` array is empty:
+{track}/exercises/practice/bob/.approaches/config.json
+
+The config.json 'introduction' object is present, but there is no corresponding introduction file at the below location:
+{track}/exercises/practice/bob/.approaches/introduction.md
+
+A `approaches.uuid` value is `x`, which is not a lowercased version 4 UUID:
+{track}/exercises/practice/bob/.approaches/config.json
+
+There must be at least one element in the `all` or `any` fields in the `tags` object:
+{track}/exercises/practice/bob/.approaches/config.json
+
+The file is 9 lines long, but it must be at most 8 lines long:
+{track}/exercises/practice/bob/.approaches/two/snippet.txt
+
+Missing file:
+{track}/exercises/shared/.docs/tests.md
+
+Missing file:
+{track}/docs/INSTALLATION.md
+
+Missing file:
+{track}/docs/LEARNING.md
+
+Missing file:
+{track}/docs/RESOURCES.md
+
+Missing file:
+{track}/docs/SNIPPET.txt
+
+Missing file:
+{track}/docs/TESTS.md
+
+Missing file:
+{track}/docs/SIGN_UP_SNIPPET.txt
+
+Configlet detected at least one problem.
+For more information on resolving the problems, please see the documentation:
+https://exercism.org/docs/building/configlet/lint

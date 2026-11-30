@@ -1,0 +1,82 @@
+Concepts that aren't a prerequisite for any Practice Exercise:
+none
+
+Concepts that aren't practiced by any Practice Exercise:
+none
+
+Concepts that are a prerequisite, but aren't practiced by any Practice Exercise:
+none
+
+There are 61 non-deprecated exercises in `exercism/problem-specifications` that
+are both unimplemented and not in the track config `exercises.foregone` array:
+
+With canonical data:
+accumulate
+affine-cipher
+alphametics
+beer-song
+binary-search
+binary-search-tree
+book-store
+bowling
+change
+circular-buffer
+complex-numbers
+connect
+custom-set
+dnd-character
+dominoes
+flatten-array
+food-chain
+forth
+go-counting
+grep
+house
+knapsack
+linked-list
+list-ops
+markdown
+micro-blog
+minesweeper
+ocr-numbers
+palindrome-products
+pig-latin
+poker
+pov
+pythagorean-triplet
+rail-fence-cipher
+rational-numbers
+rectangles
+rest-api
+robot-simulator
+satellite
+sgf-parsing
+simple-cipher
+square-root
+tournament
+transpose
+two-bucket
+variable-length-quantity
+word-search
+wordy
+zebra-puzzle
+zipper
+
+Without canonical data:
+bank-account
+dot-dsl
+error-handling
+hangman
+ledger
+lens-person
+paasio
+parallel-letter-frequency
+simple-linked-list
+strain
+tree-building
+
+Track summary:
+  0 Concept Exercises (plus 0 work-in-progress)
+ 67 Practice Exercises (plus 0 work-in-progress)
+ 67 Exercises in total (plus 0 work-in-progress)
+  0 Concepts
