@@ -5,7 +5,10 @@ use crate::cli::UpdateOptions;
 use crate::log::{self, RED, colored};
 use crate::path::{dir_exists, file_exists, join, join_all, relative};
 use crate::types::TrackConfig;
+use pulldown_cmark::HeadingLevel::{H1, H2};
+use pulldown_cmark::{Event, Parser, Tag};
 use std::collections::HashMap;
+use std::ops::Range;
 
 const WHITESPACE: [char; 6] = [' ', '\t', '\x0b', '\r', '\n', '\x0c'];
 
@@ -14,68 +17,56 @@ fn starts_with_at(s: &[u8], i: usize, prefix: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(prefix.as_bytes()))
 }
 
-/// Returns `s` without its first top-level heading, with `h2` (if not empty)
-/// as a new second-level heading, with every other heading demoted, and
-/// without leading and trailing whitespace. Headings inside code blocks and
-/// HTML comments are left alone.
+/// Returns `s` without its first top-level heading, with `h2` (if any) as a
+/// new second-level heading, with every other heading demoted, and
+/// without leading and trailing whitespace.
 ///
 /// Moves each link reference definition from `s` to `link_defs`.
-fn alter_headings(s: &str, link_defs: &mut Vec<String>, h2: &str) -> String {
-    let b = s.as_bytes();
-    let mut result: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = b
+fn alter_headings(s: &str, link_defs: &mut Vec<String>, h2: Option<&str>) -> String {
+    let parser = Parser::new(s);
+    let mut defs: Vec<Range<usize>> = parser
+        .reference_definitions()
         .iter()
-        .take_while(|c| WHITESPACE.contains(&(**c as char)))
-        .count();
-    // Skip the top-level heading (if any).
-    if starts_with_at(b, i, "# ") {
-        i += b[i..].iter().take_while(|&&c| c != b'\n').count();
+        .map(|(_, def)| def.span.clone())
+        .collect();
+    defs.sort_by_key(|span| span.start);
+
+    // Each edit replaces a range of `s` with some text.
+    let mut edits = vec![];
+    let mut events = parser.into_offset_iter().peekable();
+    let h2 = h2.map(|name| format!("## {name}\n")).unwrap_or_default();
+    let is_h1 =
+        |(event, _): &(Event, _)| matches!(event, Event::Start(Tag::Heading { level: H1, .. }));
+    match events.next_if(is_h1) {
+        Some((_, range)) => edits.push((range, h2)),
+        None => edits.push((0..0, h2 + "\n")),
     }
-    if !h2.is_empty() {
-        result.extend_from_slice(format!("## {h2}").as_bytes());
-    }
-    let find_from = |pat: &[u8], from: usize| -> Option<usize> {
-        b.get(from..)?
-            .windows(pat.len())
-            .position(|w| w == pat)
-            .map(|p| p + from)
-    };
-    let (mut in_backticks, mut in_tildes, mut in_comment) = (false, false, false);
-    while i < b.len() {
-        result.push(b[i]);
-        if b[i] == b'\n' {
-            let in_block = in_backticks || in_tildes || in_comment;
-            if starts_with_at(b, i + 1, "#") && !in_block {
-                result.push(b'#');
-            } else if starts_with_at(b, i + 1, "[") && !in_block {
-                let end = find_from(b"]:", i + 2);
-                let newline = find_from(b"\n", i + 2);
-                if let (Some(j), Some(nl)) = (end, newline)
-                    && j > i + 2
-                    && j < nl
-                {
-                    let line_end = find_from(b"\n", i + 1).unwrap_or(b.len());
-                    let line = String::from_utf8_lossy(&b[i + 1..line_end]).into_owned();
-                    i = line_end - 1;
-                    if !link_defs.contains(&line) {
-                        link_defs.push(line);
-                    }
-                }
-            } else if starts_with_at(b, i + 1, "```") {
-                in_backticks = !in_backticks;
-            } else if starts_with_at(b, i + 1, "~~~") {
-                in_tildes = !in_tildes;
-            } else if starts_with_at(b, i + 1, "<!--") {
-                in_comment = true;
-            }
-        } else if in_comment && starts_with_at(b, i, "-->") {
-            in_comment = false;
+    for (event, range) in events {
+        // Setext headings (underlined with `===` or `---`) are left alone.
+        if let Event::Start(Tag::Heading { .. }) = event
+            && s[range.start..].starts_with('#')
+        {
+            edits.push((range.start..range.start, "#".to_string()));
         }
-        i += 1;
     }
-    String::from_utf8_lossy(&result)
-        .trim_matches(WHITESPACE)
-        .to_string()
+    for span in defs {
+        let def = s[span.clone()].trim().to_string();
+        if !link_defs.contains(&def) {
+            link_defs.push(def);
+        }
+        edits.push((span, String::new()));
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+
+    let mut result = String::with_capacity(s.len());
+    let mut pos = 0;
+    for (range, text) in edits {
+        result.push_str(&s[pos..range.start]);
+        result.push_str(&text);
+        pos = range.end;
+    }
+    result.push_str(&s[pos..]);
+    result.trim_matches(WHITESPACE).to_string()
 }
 
 /// Prints an error about the template at `path` to stderr.
@@ -92,7 +83,7 @@ fn concept_introduction(
     slug: &str,
     template_path: &str,
     link_defs: &mut Vec<String>,
-    h2: &str,
+    h2: Option<&str>,
 ) -> String {
     let concept_dir = join_all(&[track_dir, "concepts", slug]);
     if !dir_exists(&concept_dir) {
@@ -164,11 +155,18 @@ fn generate_introduction(
 ) -> String {
     let content = crate::fs::read(template_path);
     let b = content.as_bytes();
+    let headings: Vec<_> = Parser::new(&content)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Start(Tag::Heading { level, .. }) => Some((range.start, level)),
+            _ => None,
+        })
+        .collect();
     let mut result: Vec<u8> = Vec::with_capacity(1024);
-    let mut heading_level = 1;
     let mut link_defs = vec![];
     let mut i = 0;
     while i < b.len() {
+        let start = i;
         if let Some(slug) = scan_placeholder(b, &mut i) {
             if slug.starts_with('-') || slug.ends_with('-') || slug.contains("--") {
                 write_error(
@@ -185,15 +183,17 @@ fn generate_introduction(
                 );
                 std::process::exit(1);
             };
-            let h2 = if heading_level == 2 { "" } else { name };
+            // If the placeholder is under a second-level heading, use that
+            // heading in place of the concept's name.
+            let h2 = match headings.iter().rfind(|(pos, _)| *pos < start) {
+                Some((_, H2)) => None,
+                _ => Some(name.as_str()),
+            };
             result.extend_from_slice(
                 concept_introduction(track_dir, &slug, template_path, &mut link_defs, h2)
                     .as_bytes(),
             );
         } else if i < b.len() {
-            if starts_with_at(b, i, "\n#") {
-                heading_level = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
-            }
             result.push(b[i]);
             i += 1;
         }
@@ -343,9 +343,9 @@ The quick brown fox jumps over a lazy dog.
 echo \"hi\"
 ~~~";
         let mut link_defs = vec![];
-        assert_eq!(alter_headings(s, &mut link_defs, ""), expected);
+        assert_eq!(alter_headings(s, &mut link_defs, None), expected);
         assert_eq!(
-            alter_headings(s, &mut link_defs, "Maps"),
+            alter_headings(s, &mut link_defs, Some("Maps")),
             format!("## Maps\n\n{expected}")
         );
         assert!(link_defs.is_empty());
@@ -367,7 +367,7 @@ See the [foo docs][foo-docs] for more details.
 [foo-docs]: https://example.com
 ~~~~";
         let mut link_defs = vec![];
-        assert_eq!(alter_headings(s, &mut link_defs, ""), expected);
+        assert_eq!(alter_headings(s, &mut link_defs, None), expected);
         assert!(link_defs.is_empty());
     }
 }

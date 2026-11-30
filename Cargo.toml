@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 getrandom = "0.4"
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
