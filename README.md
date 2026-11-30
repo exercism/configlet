@@ -499,6 +499,13 @@ Most tests run the built `configlet` binary.
 They compare its output, its exit code and any changed files with the expected results.
 The tests use `tests/.cache` as configlet's cache directory, so your own cached copy of `problem-specifications` stays unchanged.
 
+CI also checks the formatting and runs Clippy:
+
+```shell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
 configlet uses two dependencies:
 
 - [`toml`](https://crates.io/crates/toml) parses the `tests.toml` and `metadata.toml` files.

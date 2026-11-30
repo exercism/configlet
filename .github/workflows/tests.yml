@@ -42,19 +42,20 @@ jobs:
           git config --global user.email "66069679+exercism-bot@users.noreply.github.com"
           git config --global user.name "Exercism Bot"
 
-      - name: On Linux, install musl
-        if: matrix.os == 'linux'
-        run: ./.github/bin/linux-install-musl
-
-      - name: Install Nim
-        uses: iffy/install-nim@cceb6b4d10dcb1968575ac083d4981c0302fd00d
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          version: "nightly:https://github.com/nim-lang/nightlies/releases/tag/2026-10-28-version-2-4-14991af742d0833503741fd9a0918133d1bcf8a4" # Nim 2.4.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          toolchain: stable
+          components: clippy, rustfmt
 
-      - name: Install our Nimble dependencies
-        run: nimble --accept install --depsOnly
+      - name: Cache the Cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Run our test suite
-        run: nimble test
+        run: cargo test --locked

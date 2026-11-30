@@ -4,10 +4,20 @@ on:
   push:
     tags:
       - "*"
+  pull_request:
+    paths:
+      - ".cargo/**"
+      - ".github/bin/build"
+      - ".github/bin/create-archive"
+      - ".github/workflows/build.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
   workflow_dispatch:
 
+# On a pull request, the jobs build every archive but don't create a release.
 jobs:
   create-empty-release:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -25,6 +35,7 @@ jobs:
 
   build:
     needs: [create-empty-release]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,18 +43,27 @@ jobs:
           - os: linux
             runs-on: ubuntu-24.04
             arch: x86-64
+            target: x86_64-unknown-linux-musl
 
           - os: macos
             runs-on: macos-15-intel
             arch: x86-64
+            target: x86_64-apple-darwin
 
           - os: macos
             runs-on: macos-15
             arch: arm64
+            target: aarch64-apple-darwin
 
           - os: windows
             runs-on: windows-2022
             arch: x86-64
+            target: x86_64-pc-windows-msvc
+
+          - os: windows
+            runs-on: windows-2022
+            arch: arm64
+            target: aarch64-pc-windows-msvc
 
     name: "${{ matrix.os }}-${{ matrix.arch }}"
     runs-on: ${{ matrix.runs-on }}
@@ -57,41 +77,50 @@ jobs:
         if: matrix.os == 'linux'
         run: ./.github/bin/linux-install-musl
 
-      - name: Install Nim
-        uses: iffy/install-nim@cceb6b4d10dcb1968575ac083d4981c0302fd00d
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          version: "nightly:https://github.com/nim-lang/nightlies/releases/tag/2026-10-28-version-2-4-14991af742d0833503741fd9a0918133d1bcf8a4" # Nim 2.4.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          toolchain: stable
+          targets: ${{ matrix.target }}
 
       - name: Build binary
         shell: bash
         run: ./.github/bin/build
+        env:
+          TARGET: ${{ matrix.target }}
 
-      - name: Upload archive
+      - name: Create archive
         shell: bash
-        run: ./.github/bin/upload-archive
+        run: ./.github/bin/create-archive
         env:
           OS: ${{ matrix.os }}
           ARCH: ${{ matrix.arch }}
+
+      - name: Upload archive
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: ./.github/bin/upload-archive
+        env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   cross-compile:
     needs: [create-empty-release]
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - runs-on: ubuntu-24.04
-            zig_target: aarch64-linux-musl
+            os: linux
+            arch: arm64
+            target: aarch64-unknown-linux-musl
 
           - runs-on: ubuntu-24.04
-            zig_target: riscv64-linux-musl
+            os: linux
+            arch: riscv64
+            target: riscv64gc-unknown-linux-musl
 
-          - runs-on: ubuntu-24.04
-            zig_target: aarch64-windows-gnu
-
-    name: "${{ matrix.zig_target }}"
+    name: "${{ matrix.target }}"
     runs-on: ${{ matrix.runs-on }}
     permissions:
       contents: write
@@ -99,31 +128,46 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Install Nim
-        uses: iffy/install-nim@cceb6b4d10dcb1968575ac083d4981c0302fd00d
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
-          version: "nightly:https://github.com/nim-lang/nightlies/releases/tag/2026-10-28-version-2-4-14991af742d0833503741fd9a0918133d1bcf8a4" # Nim 2.4.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          toolchain: stable
+          targets: ${{ matrix.target }}
 
       - name: Install Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
         with:
           version: 0.14.1
 
-      - name: Install zigcc
-        shell: bash
-        run: ./.github/bin/install-zigcc
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-zigbuild@0.24.1
 
       - name: Cross-compile
         shell: bash
-        run: ./.github/bin/cross-compile
+        run: ./.github/bin/build
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_SUBCOMMAND: zigbuild
+
+      - name: Create archive
+        shell: bash
+        run: ./.github/bin/create-archive
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+
+      - name: Upload archive
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: ./.github/bin/upload-archive
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ZIG_TARGET: ${{ matrix.zig_target }}
 
   checksums:
     needs: [build, cross-compile]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     name: Upload signatures and checksums
     permissions:
