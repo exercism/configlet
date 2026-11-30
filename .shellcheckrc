@@ -1,0 +1,2 @@
+# Follow the files sourced by the scripts, such as bin/release-common.
+external-sources=true
