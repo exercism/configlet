@@ -3,7 +3,6 @@
 
 use super::{TrackExerciseSlugs, padding, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions};
-use crate::fmt::exercises::{PrettyMode, pretty_exercise_config};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
 use crate::types::{ExerciseConfig, ExerciseFiles, ExerciseKind, FilePatterns};
@@ -50,15 +49,15 @@ fn fields<'a>(
     kind: ExerciseKind,
 ) -> [(&'a mut Vec<String>, &'a Vec<String>); 5] {
     let example = match kind {
-        ExerciseKind::Concept => &patterns.exemplar,
-        ExerciseKind::Practice => &patterns.example,
+        ExerciseKind::Concept => (files.exemplar.get_or_insert_default(), &patterns.exemplar),
+        ExerciseKind::Practice => (files.example.get_or_insert_default(), &patterns.example),
     };
     [
         (&mut files.solution, &patterns.solution),
         (&mut files.test, &patterns.test),
         (&mut files.editor, &patterns.editor),
         (&mut files.invalidator, &patterns.invalidator),
-        (&mut files.example, example),
+        example,
     ]
 }
 
@@ -130,7 +129,7 @@ pub fn check_or_update(
 
     if opts.update && !to_write.is_empty() && (opts.yes || user_says_yes(SyncKind::Filepaths)) {
         for (path, config) in &to_write {
-            crate::fs::write(path, pretty_exercise_config(config, PrettyMode::Sync));
+            crate::fs::write(path, config.to_pretty_json());
         }
         let s = if to_write.len() > 1 { "s" } else { "" };
         log::normal(format!(
@@ -167,7 +166,10 @@ mod tests {
             let mut config = ExerciseConfig::new(kind);
             config.files.solution = strings(&["a"]);
             config.files.test = strings(&["b"]);
-            config.files.example = strings(&["c"]);
+            *match kind {
+                ExerciseKind::Concept => &mut config.files.exemplar,
+                ExerciseKind::Practice => &mut config.files.example,
+            } = Some(strings(&["c"]));
             config.files.editor = strings(&["d"]);
             config.files.invalidator = strings(&["e"]);
             let expected = config.clone();
@@ -182,7 +184,10 @@ mod tests {
         update(&mut config, &patterns(), "my-exercise");
         assert_eq!(config.files.solution, strings(&["prefix/my_exercise.foo"]));
         assert_eq!(config.files.test, strings(&["my-exercise_test.foo"]));
-        assert_eq!(config.files.example, strings(&[".meta/myExercise.foo"]));
+        assert_eq!(
+            config.files.exemplar,
+            Some(strings(&[".meta/myExercise.foo"]))
+        );
         assert_eq!(
             config.files.editor,
             strings(&["MyExercise.bar", "my_exercise.baz"])
@@ -191,6 +196,9 @@ mod tests {
 
         let mut config = ExerciseConfig::new(ExerciseKind::Practice);
         update(&mut config, &patterns(), "my-exercise");
-        assert_eq!(config.files.example, strings(&[".meta/MyExercise.foo"]));
+        assert_eq!(
+            config.files.example,
+            Some(strings(&[".meta/MyExercise.foo"]))
+        );
     }
 }

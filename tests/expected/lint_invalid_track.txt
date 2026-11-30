@@ -112,7 +112,7 @@ Missing file:
 {track}/concepts/x/introduction.md
 
 JSON parsing error:
-{track}/concepts/x/links.json(1, 37) Error: found trailing comma. ] or array item expected
+{track}/concepts/x/links.json: trailing comma at line 1 column 37
 
 The `authors` array is empty:
 {track}/concepts/x/.meta/config.json

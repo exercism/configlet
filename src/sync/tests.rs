@@ -4,9 +4,9 @@
 use super::probspecs::{ProbSpecsDir, ProbSpecsTestCase, canonical_tests};
 use super::{SpecBySlug, spec_slug};
 use crate::cli::{SyncOptions, TestsMode, show_error};
-use crate::json::{self, Value};
 use crate::log;
 use crate::path::{file_exists, join, join_all};
+use serde_json::Value;
 use std::collections::HashSet;
 
 /// Returns the slugs of the non-deprecated Practice Exercises in the track
@@ -17,16 +17,17 @@ fn practice_exercise_slugs(track_dir: &str) -> Vec<String> {
         eprintln!("Error: file does not exist:\n{path}");
         std::process::exit(1);
     }
-    let config = json::parse(&crate::fs::read(&path), &path).unwrap_or_else(|e| show_error(&e));
+    let config = serde_json::from_str::<Value>(&crate::fs::read(&path))
+        .unwrap_or_else(|e| show_error(&format!("{path}: {e}")));
     let Some(exercises) = config.get("exercises") else {
         eprintln!("Error: file does not have an `exercises` key:\n{path}");
         std::process::exit(1);
     };
     let mut slugs: Vec<String> = exercises
         .get("practice")
-        .map(Value::elems)
-        .unwrap_or_default()
-        .iter()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter(|e| !matches!(e.get("status"), Some(Value::String(s)) if s == "deprecated"))
         .filter_map(|e| match e.get("slug") {
             Some(Value::String(s)) => Some(s.clone()),
@@ -152,7 +153,7 @@ fn toml_string(v: &toml::Value) -> String {
     match v {
         toml::Value::String(s) => format!("\"{s}\""),
         toml::Value::Integer(n) => n.to_string(),
-        toml::Value::Float(x) => json::format_float(*x),
+        toml::Value::Float(x) => format_float(*x),
         toml::Value::Boolean(b) => b.to_string(),
         toml::Value::Datetime(d) => d.to_string(),
         toml::Value::Array(a) => {
@@ -168,6 +169,41 @@ fn toml_string(v: &toml::Value) -> String {
             }
         }
         toml::Value::Table(t) => table_string(t, ""),
+    }
+}
+
+/// Formats a float like Nim does: the shortest representation that
+/// round-trips, in positional notation when the decimal point is near the
+/// digits, and always with a `.` or an exponent.
+pub fn format_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    let sci = format!("{:e}", x.abs()); // For example, "1.2345e-7".
+    let (mantissa, exp) = sci.split_once('e').unwrap();
+    let exp: i32 = exp.parse().unwrap();
+    let digits = mantissa.replace('.', "");
+    let sign = if x.is_sign_negative() { "-" } else { "" };
+    if x == 0.0 {
+        return format!("{sign}0.0");
+    }
+    let point = exp + 1; // The position of the decimal point within `digits`.
+    let n = digits.len() as i32;
+    if (-6..=17).contains(&point) {
+        if point <= 0 {
+            format!("{sign}0.{}{digits}", "0".repeat(-point as usize))
+        } else if point >= n {
+            format!("{sign}{digits}{}.0", "0".repeat((point - n) as usize))
+        } else {
+            let (int, frac) = digits.split_at(point as usize);
+            format!("{sign}{int}.{frac}")
+        }
+    } else {
+        let exp_sign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{mantissa}e{exp_sign}{}", exp.abs())
     }
 }
 
@@ -284,6 +320,10 @@ fn check(exercises: &[Exercise]) -> bool {
     synced
 }
 
+fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap()
+}
+
 enum Decision {
     Include,
     Exclude,
@@ -297,13 +337,13 @@ fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Decision {
     match reimplemented {
         None => eprint!(
             "The following test case is missing:\n{}\n\nDo you want to include the test case ([y]es/[n]o/[s]kip)? ",
-            case.json.pretty()
+            pretty(&case.json)
         ),
         Some(r) => eprint!(
             "The following test case is missing:\n{}\n\nIt reimplements this test case:\n{}\n\n\
              Do you want to replace the existing test case ([y]es/[n]o/[s]kip)? ",
-            case.json.pretty(),
-            r.json.pretty()
+            pretty(&case.json),
+            pretty(&r.json)
         ),
     }
     let decision = match super::read_line().to_lowercase().as_str() {
@@ -429,5 +469,28 @@ mod unit_tests {
             expected.iter().map(|s| s.to_string()).collect()
         );
         assert!(tests.excluded.is_empty());
+    }
+
+    #[test]
+    fn floats() {
+        let cases = [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (1.0, "1.0"),
+            (0.1, "0.1"),
+            (1e16, "10000000000000000.0"),
+            (1e17, "1e+17"),
+            (1.2345678901234568e17, "1.2345678901234568e+17"),
+            (1.5e-5, "0.000015"),
+            (1e-7, "0.0000001"),
+            (1e-8, "1e-8"),
+            (1.234e-10, "1.234e-10"),
+            (9.223372036854776e18, "9.223372036854776e+18"),
+            (5e-324, "5e-324"),
+            (123.456e5, "12345600.0"),
+        ];
+        for (x, expected) in cases {
+            assert_eq!(format_float(x), expected);
+        }
     }
 }

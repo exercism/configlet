@@ -1,7 +1,7 @@
 //! Checks of JSON values, which print an error message for each problem.
 
-use crate::json::{self, Value};
 use crate::log::{self, COLOR_STDOUT, RED, YELLOW, colored};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -179,7 +179,7 @@ fn has_key(
     required: bool,
     annotation: &str,
 ) -> bool {
-    if data.has_key(key) {
+    if data.get(key).is_some() {
         return true;
     }
     if required {
@@ -450,11 +450,11 @@ pub fn is_array_of_strings(data: &Value, context: &str, path: &str, check: &Chec
             for item in items {
                 if !is_string(item, context, path, "", &item_check, true) {
                     ok = false;
-                } else if check.unique && !seen.insert(item.as_str()) {
+                } else if check.unique && !seen.insert(item.as_str().unwrap_or_default()) {
                     ok = fail(format!(
                         "The {} array contains duplicate {} values",
                         q(context),
-                        q(item.as_str())
+                        q(item.as_str().unwrap_or_default())
                     ));
                 }
             }
@@ -508,8 +508,8 @@ pub fn has_array_of_files(
     }
     let mut ok = true;
     let mut seen = HashSet::new();
-    for item in data.get(key).unwrap().elems() {
-        let relative = item.as_str();
+    for item in data.get(key).and_then(Value::as_array).unwrap() {
+        let relative = item.as_str().unwrap_or_default();
         let absolute = crate::path::join(dir, relative);
         if !crate::path::file_exists(&absolute) {
             let msg = format!(
@@ -648,8 +648,13 @@ pub fn has_integer(
     }
     let what = format(context, key);
     let msg = match data.get(key).unwrap() {
-        Value::Int(n) if (allowed.0..=allowed.1).contains(n) => return true,
-        Value::Int(n) => {
+        v if v
+            .as_i64()
+            .is_some_and(|n| (allowed.0..=allowed.1).contains(&n)) =>
+        {
+            return true;
+        }
+        Value::Number(n) if n.is_i64() => {
             let end = if allowed.0 == allowed.1 {
                 allowed.0.to_string()
             } else {
@@ -686,7 +691,7 @@ pub fn has_valid_analyzer_tags(data: &Value, path: &str) -> bool {
     if !all_checks(keys.map(|key| has_array_of_strings(tags, key, path, "", check))) {
         return false;
     }
-    let count = |key| tags.get(key).map_or(0, Value::len);
+    let count = |key| tags.get(key).and_then(Value::as_array).map_or(0, Vec::len);
     if count("all") + count("any") == 0 {
         print_error(
             "There must be at least one element in the `all` or `any` fields in the `tags` object",
@@ -748,10 +753,10 @@ pub fn parse_json_file(path: &str, allow_empty_array: bool) -> Option<Value> {
         print_error(&format!("File is empty{msg}"), path, "");
         return None;
     }
-    match json::parse(&contents, path) {
+    match serde_json::from_str(&contents) {
         Ok(v) => Some(v),
         Err(e) => {
-            print_error("JSON parsing error", &e, "");
+            print_error("JSON parsing error", &format!("{path}: {e}"), "");
             None
         }
     }

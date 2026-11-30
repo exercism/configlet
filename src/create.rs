@@ -1,7 +1,6 @@
 //! `configlet create`: add a new exercise, approach or article.
 
 use crate::cli::{CreateOptions, SyncKind, SyncOptions, TestsMode, Verbosity};
-use crate::fmt::exercises::{PrettyMode, pretty_exercise_config};
 use crate::fmt::track_config::pretty_track_config;
 use crate::fmt::{pretty_approaches_config, pretty_articles_config};
 use crate::log;
@@ -167,10 +166,7 @@ fn create_files(
             let config_path = join_all(&[&exercise_dir, ".meta", "config.json"]);
             let mut config = ExerciseConfig::parse_file(kind, &config_path);
             config.authors.push(opts.author.clone());
-            crate::fs::write(
-                &config_path,
-                pretty_exercise_config(&config, PrettyMode::Fmt),
-            );
+            crate::fs::write(&config_path, config.to_pretty_json());
         }
     });
 }

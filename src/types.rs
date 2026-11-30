@@ -1,12 +1,16 @@
 //! The strongly typed track, exercise, approaches and articles config files.
+//!
+//! Fields are declared in the canonical order, so that `fmt` can serialize
+//! these structs directly.
 
 use crate::cli::show_error;
-use crate::decode_struct;
-use crate::json::Value;
-use crate::jsony::{self, Decode, Decoder};
 use crate::lint::validators::is_kebab_case;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Status {
     #[default]
     Missing,
@@ -31,181 +35,144 @@ impl Status {
     pub fn is_visible(self) -> bool {
         matches!(self, Status::Missing | Status::Beta | Status::Active)
     }
-}
 
-impl Decode for Status {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        use Status::*;
-        let all = [Missing, Wip, Beta, Active, Deprecated];
-        d.enumeration(&all.map(|s| (s.as_str(), s)))
+    fn is_missing(&self) -> bool {
+        *self == Status::Missing
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ConceptExercise {
-    pub slug: String,
-    pub name: String,
-    pub uuid: String,
-    pub concepts: Vec<String>,
-    pub prerequisites: Vec<String>,
-    pub status: Status,
+fn is_none_or_empty<T>(v: &Option<Vec<T>>) -> bool {
+    v.as_ref().is_none_or(Vec::is_empty)
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PracticeExercise {
-    pub slug: String,
-    pub name: String,
-    pub problem_specifications_slug: Option<String>,
-    pub uuid: String,
-    pub practices: Vec<String>,
-    pub prerequisites: Vec<String>,
-    pub difficulty: i64,
-    pub topics: Option<Vec<String>>,
-    pub status: Status,
-}
-
-/// Exits with an error if an exercise `slug` in the track config is not kebab-case.
-fn check_slug(slug: &str) {
-    if !is_kebab_case(slug) {
+/// Exits with an error if an exercise slug in the track config is not kebab-case.
+fn kebab_case_slug<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let slug = String::deserialize(d)?;
+    if !is_kebab_case(&slug) {
         eprintln!(
             "Error: the track `config.json` file contains an exercise slug of \"{slug}\", \
              which is not a kebab-case string"
         );
         std::process::exit(1);
     }
+    Ok(slug)
 }
 
-impl Decode for ConceptExercise {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        let e = d.object(|e: &mut Self, key, d| {
-            match key {
-                "slug" => e.slug = Decode::decode(d)?,
-                "name" => e.name = Decode::decode(d)?,
-                "uuid" => e.uuid = Decode::decode(d)?,
-                "concepts" => e.concepts = d.set()?,
-                "prerequisites" => e.prerequisites = d.set()?,
-                "status" => e.status = Decode::decode(d)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if let Some(e) = &e {
-            check_slug(&e.slug);
-        }
-        Ok(e.unwrap_or_default())
-    }
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ConceptExercise {
+    #[serde(deserialize_with = "kebab_case_slug")]
+    pub slug: String,
+    pub name: String,
+    pub uuid: String,
+    pub concepts: Vec<String>,
+    pub prerequisites: Vec<String>,
+    #[serde(skip_serializing_if = "Status::is_missing")]
+    pub status: Status,
 }
 
-impl Decode for PracticeExercise {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        let e = d.object(|e: &mut Self, key, d| {
-            match key {
-                "slug" => e.slug = Decode::decode(d)?,
-                "name" => e.name = Decode::decode(d)?,
-                "problem_specifications_slug" | "problemSpecificationsSlug" => {
-                    e.problem_specifications_slug = Decode::decode(d)?
-                }
-                "uuid" => e.uuid = Decode::decode(d)?,
-                "practices" => e.practices = d.set()?,
-                "prerequisites" => e.prerequisites = d.set()?,
-                "difficulty" => e.difficulty = Decode::decode(d)?,
-                "topics" => e.topics = if d.eat_null() { None } else { Some(d.set()?) },
-                "status" => e.status = Decode::decode(d)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if let Some(e) = &e {
-            check_slug(&e.slug);
-        }
-        Ok(e.unwrap_or_default())
-    }
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PracticeExercise {
+    #[serde(deserialize_with = "kebab_case_slug")]
+    pub slug: String,
+    pub name: String,
+    #[serde(
+        alias = "problemSpecificationsSlug",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub problem_specifications_slug: Option<String>,
+    pub uuid: String,
+    pub practices: Vec<String>,
+    pub prerequisites: Vec<String>,
+    pub difficulty: i64,
+    #[serde(skip_serializing_if = "Status::is_missing")]
+    pub status: Status,
+    #[serde(skip_serializing_if = "is_none_or_empty")]
+    pub topics: Option<Vec<String>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Exercises {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub concept: Vec<ConceptExercise>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub practice: Vec<PracticeExercise>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub foregone: Vec<String>,
 }
 
-impl Decode for Exercises {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        d.object(|e: &mut Self, key, d| {
-            match key {
-                "concept" => e.concept = Decode::decode(d)?,
-                "practice" => e.practice = Decode::decode(d)?,
-                "foregone" => e.foregone = d.set()?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-        .map(Option::unwrap_or_default)
+impl Exercises {
+    fn is_empty(&self) -> bool {
+        self.concept.is_empty() && self.practice.is_empty() && self.foregone.is_empty()
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct FilePatterns {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub solution: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub test: Vec<String>,
-    pub exemplar: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub example: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exemplar: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub editor: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidator: Vec<String>,
 }
 
-decode_struct!(FilePatterns {
-    "solution" => solution,
-    "test" => test,
-    "exemplar" => exemplar,
-    "example" => example,
-    "editor" => editor,
-    "invalidator" => invalidator,
-});
+impl FilePatterns {
+    fn is_empty(&self) -> bool {
+        [
+            &self.solution,
+            &self.test,
+            &self.example,
+            &self.exemplar,
+            &self.editor,
+            &self.invalidator,
+        ]
+        .iter()
+        .all(|v| v.is_empty())
+    }
+}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum IndentStyle {
     #[default]
     Space,
     Tab,
 }
 
-impl IndentStyle {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            IndentStyle::Space => "space",
-            IndentStyle::Tab => "tab",
-        }
-    }
-}
-
-impl Decode for IndentStyle {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        d.enumeration(&[("space", IndentStyle::Space), ("tab", IndentStyle::Tab)])
-    }
-}
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct OnlineEditor {
+    #[serde(alias = "indentStyle")]
     pub indent_style: IndentStyle,
+    #[serde(alias = "indentSize")]
     pub indent_size: i64,
+    #[serde(
+        alias = "highlightjsLanguage",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub highlightjs_language: String,
 }
 
-decode_struct!(OnlineEditor {
-    "indent_style" | "indentStyle" => indent_style,
-    "indent_size" | "indentSize" => indent_size,
-    "highlightjs_language" | "highlightjsLanguage" => highlightjs_language,
-});
-
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Tags {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub all: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub any: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not: Vec<String>,
 }
-
-decode_struct!(Tags { "all" => all, "any" => any, "not" => not });
 
 impl Tags {
     pub fn is_empty(&self) -> bool {
@@ -213,98 +180,87 @@ impl Tags {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+fn is_none_or_empty_tags(tags: &Option<Tags>) -> bool {
+    tags.as_ref().is_none_or(Tags::is_empty)
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Concept {
-    pub name: String,
-    pub slug: String,
     pub uuid: String,
+    pub slug: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_none_or_empty_tags")]
     pub tags: Option<Tags>,
 }
 
-decode_struct!(Concept { "name" => name, "slug" => slug, "uuid" => uuid, "tags" => tags });
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct KeyFeature {
-    pub icon: String,
     pub title: String,
     pub content: String,
+    pub icon: String,
 }
 
-decode_struct!(KeyFeature { "icon" => icon, "title" => title, "content" => content });
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct TestRunner {
+    #[serde(alias = "averageRunTime")]
     pub average_run_time: i64,
 }
 
-decode_struct!(TestRunner { "average_run_time" | "averageRunTime" => average_run_time });
+impl TestRunner {
+    fn is_unset(&self) -> bool {
+        self.average_run_time <= 0
+    }
+}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct TrackStatus {
+    #[serde(alias = "conceptExercises")]
     pub concept_exercises: bool,
+    #[serde(alias = "testRunner")]
     pub test_runner: bool,
     pub representer: bool,
     pub analyzer: bool,
 }
 
-decode_struct!(TrackStatus {
-    "concept_exercises" | "conceptExercises" => concept_exercises,
-    "test_runner" | "testRunner" => test_runner,
-    "representer" => representer,
-    "analyzer" => analyzer,
-});
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct TrackConfig {
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub language: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub slug: String,
     pub active: bool,
+    pub status: TrackStatus,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub blurb: String,
     pub version: i64,
-    pub exercises: Exercises,
-    pub files: FilePatterns,
-    pub concepts: Vec<Concept>,
-    pub test_runner: TestRunner,
+    #[serde(alias = "onlineEditor")]
     pub online_editor: OnlineEditor,
+    #[serde(alias = "testRunner", skip_serializing_if = "TestRunner::is_unset")]
+    pub test_runner: TestRunner,
+    #[serde(skip_serializing_if = "FilePatterns::is_empty")]
+    pub files: FilePatterns,
+    #[serde(skip_serializing_if = "Exercises::is_empty")]
+    pub exercises: Exercises,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub concepts: Vec<Concept>,
+    #[serde(alias = "keyFeatures", skip_serializing_if = "Vec::is_empty")]
     pub key_features: Vec<KeyFeature>,
-    pub status: TrackStatus,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-}
-
-impl Decode for TrackConfig {
-    fn decode(d: &mut Decoder) -> jsony::Result<Self> {
-        d.object(|t: &mut Self, key, d| {
-            match key {
-                "language" => t.language = Decode::decode(d)?,
-                "slug" => t.slug = Decode::decode(d)?,
-                "active" => t.active = Decode::decode(d)?,
-                "blurb" => t.blurb = Decode::decode(d)?,
-                "version" => t.version = Decode::decode(d)?,
-                "exercises" => t.exercises = Decode::decode(d)?,
-                "files" => t.files = Decode::decode(d)?,
-                "concepts" => t.concepts = Decode::decode(d)?,
-                "test_runner" | "testRunner" => t.test_runner = Decode::decode(d)?,
-                "online_editor" | "onlineEditor" => t.online_editor = Decode::decode(d)?,
-                "key_features" | "keyFeatures" => t.key_features = Decode::decode(d)?,
-                "status" => t.status = Decode::decode(d)?,
-                "tags" => t.tags = d.set()?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })
-        .map(Option::unwrap_or_default)
-    }
 }
 
 impl TrackConfig {
     /// Parses the contents of a track `config.json` file. A failure here
     /// indicates a bug, because `configlet lint` checks the file first.
     pub fn from_contents(contents: &str) -> TrackConfig {
-        jsony::from_str(contents).unwrap_or_else(|e| {
-            let details = jsony::located_message(&e, contents);
+        serde_json::from_str(contents).unwrap_or_else(|e| {
             show_error(&format!(
-                "JSON parsing error:\nconfig.json{details}\n\n{}",
-                BUG_NOTICE
+                "JSON parsing error:\nconfig.json: {e}\n\n{BUG_NOTICE}"
             ))
         })
     }
@@ -327,9 +283,10 @@ Thank you.
 --------------------------------------------------------------------------------
 ";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExerciseKind {
     Concept,
+    #[default]
     Practice,
 }
 
@@ -342,277 +299,188 @@ impl ExerciseKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExerciseConfigKey {
-    Authors,
-    Contributors,
-    Files,
-    LanguageVersions,
-    ForkedFrom,
-    TestRunner,
-    Representer,
-    Icon,
-    Blurb,
-    Source,
-    SourceUrl,
-    Custom,
-}
-
-impl ExerciseConfigKey {
-    fn from_key(key: &str) -> Option<Self> {
-        use ExerciseConfigKey::*;
-        Some(match key {
-            "authors" => Authors,
-            "contributors" => Contributors,
-            "files" => Files,
-            "language_versions" => LanguageVersions,
-            "forked_from" => ForkedFrom,
-            "test_runner" => TestRunner,
-            "representer" => Representer,
-            "icon" => Icon,
-            "blurb" => Blurb,
-            "source" => Source,
-            "source_url" => SourceUrl,
-            "custom" => Custom,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FilesKey {
-    Solution,
-    Test,
-    Exemplar,
-    Example,
-    Editor,
-    Invalidator,
-}
-
-impl FilesKey {
-    fn from_key(key: &str) -> Option<Self> {
-        use FilesKey::*;
-        Some(match key {
-            "solution" => Solution,
-            "test" => Test,
-            "exemplar" => Exemplar,
-            "example" => Example,
-            "editor" => Editor,
-            "invalidator" => Invalidator,
-            _ => return None,
-        })
-    }
-}
-
-/// The `files` of an exercise `.meta/config.json` file. For a Concept
-/// Exercise, `example` holds the `exemplar` files.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The `files` of an exercise `.meta/config.json` file. A Concept Exercise
+/// has `exemplar` files, and a Practice Exercise has `example` files.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct ExerciseFiles {
-    pub original_key_order: Vec<FilesKey>,
     pub solution: Vec<String>,
     pub test: Vec<String>,
-    pub example: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exemplar: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub editor: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub invalidator: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Representer {
     pub version: i64,
 }
 
-decode_struct!(Representer { "version" => version });
+fn is_none_or_true(v: &Option<bool>) -> bool {
+    *v != Some(false)
+}
+
+fn is_none_or_empty_map(v: &Option<Map<String, Value>>) -> bool {
+    v.as_ref().is_none_or(Map::is_empty)
+}
 
 /// An exercise `.meta/config.json` file. Only a Concept Exercise has
 /// `forked_from`, and only a Practice Exercise has `test_runner`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct ExerciseConfig {
+    #[serde(skip)]
     pub kind: ExerciseKind,
-    /// The keys in the order they appeared in the file, so that `sync` can
-    /// write them in the same order.
-    pub original_key_order: Vec<ExerciseConfigKey>,
     pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "is_none_or_empty")]
     pub contributors: Option<Vec<String>>,
     pub files: ExerciseFiles,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub language_versions: String,
+    #[serde(skip_serializing_if = "is_none_or_empty")]
     pub forked_from: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "is_none_or_true")]
     pub test_runner: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub representer: Option<Representer>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub icon: String,
     pub blurb: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
-    pub custom: Option<Value>,
+    #[serde(skip_serializing_if = "is_none_or_empty_map")]
+    pub custom: Option<Map<String, Value>>,
 }
 
 impl ExerciseConfig {
     pub fn new(kind: ExerciseKind) -> Self {
         ExerciseConfig {
             kind,
-            original_key_order: vec![],
-            authors: vec![],
-            contributors: None,
-            files: ExerciseFiles::default(),
-            language_versions: String::new(),
-            forked_from: None,
-            test_runner: None,
-            representer: None,
-            icon: String::new(),
-            blurb: String::new(),
-            source: None,
-            source_url: None,
-            custom: None,
+            ..Default::default()
         }
+        .for_kind()
     }
 
-    fn decode(d: &mut Decoder, kind: ExerciseKind) -> jsony::Result<Self> {
-        let is_concept = kind == ExerciseKind::Concept;
-        let mut e = ExerciseConfig::new(kind);
-        let found = d.object(|_: &mut (), key, d| {
-            e.original_key_order
-                .extend(ExerciseConfigKey::from_key(key));
-            match key {
-                "authors" => e.authors = Decode::decode(d)?,
-                "contributors" => e.contributors = Decode::decode(d)?,
-                "files" => e.files = decode_files(d, kind)?,
-                "language_versions" => e.language_versions = Decode::decode(d)?,
-                "forked_from" if is_concept => e.forked_from = Decode::decode(d)?,
-                "test_runner" if !is_concept => e.test_runner = Decode::decode(d)?,
-                "representer" => e.representer = Decode::decode(d)?,
-                "icon" => e.icon = Decode::decode(d)?,
-                "blurb" => e.blurb = Decode::decode(d)?,
-                "source" => e.source = Decode::decode(d)?,
-                "source_url" => e.source_url = Decode::decode(d)?,
-                "custom" => e.custom = Decode::decode(d)?,
-                _ => return Ok(false),
+    /// Removes the keys that don't belong to this kind of exercise, and adds
+    /// an empty `exemplar` or `example` array if it is missing.
+    fn for_kind(mut self) -> Self {
+        let files = &mut self.files;
+        match self.kind {
+            ExerciseKind::Concept => {
+                files.exemplar.get_or_insert_default();
+                files.example = None;
+                self.test_runner = None;
             }
-            Ok(true)
-        })?;
-        Ok(if found.is_some() {
-            e
-        } else {
-            ExerciseConfig::new(kind)
-        })
+            ExerciseKind::Practice => {
+                files.example.get_or_insert_default();
+                files.exemplar = None;
+                self.forked_from = None;
+            }
+        }
+        self
     }
 
     /// Parses the exercise config file at `path`, exiting with an error
     /// message if it is not valid JSON.
     pub fn parse_file(kind: ExerciseKind, path: &str) -> Self {
-        parse_file_with(path, |d| ExerciseConfig::decode(d, kind))
-            .unwrap_or_else(|| ExerciseConfig::new(kind))
+        let e = read_file(path).map_or_else(ExerciseConfig::default, |contents| {
+            decode::<ExerciseConfig>(path, &contents)
+        });
+        ExerciseConfig { kind, ..e }.for_kind()
+    }
+
+    /// Returns the config as pretty-printed JSON, omitting optional keys
+    /// with empty values.
+    pub fn to_pretty_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap() + "\n"
     }
 }
 
-fn decode_files(d: &mut Decoder, kind: ExerciseKind) -> jsony::Result<ExerciseFiles> {
-    let example_key = match kind {
-        ExerciseKind::Concept => "exemplar",
-        ExerciseKind::Practice => "example",
-    };
-    d.object(|f: &mut ExerciseFiles, key, d| {
-        f.original_key_order.extend(FilesKey::from_key(key));
-        match key {
-            "solution" => f.solution = Decode::decode(d)?,
-            "test" => f.test = Decode::decode(d)?,
-            k if k == example_key => f.example = Decode::decode(d)?,
-            "editor" => f.editor = Decode::decode(d)?,
-            "invalidator" => f.invalidator = Decode::decode(d)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    })
-    .map(Option::unwrap_or_default)
-}
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct ApproachesIntroduction {
     pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub contributors: Vec<String>,
 }
 
-decode_struct!(ApproachesIntroduction { "authors" => authors, "contributors" => contributors });
+impl ApproachesIntroduction {
+    fn is_unset(&self) -> bool {
+        self.authors.is_empty()
+    }
+}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Approach {
     pub uuid: String,
     pub slug: String,
     pub title: String,
     pub blurb: String,
     pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub contributors: Vec<String>,
+    #[serde(skip_serializing_if = "is_none_or_empty_tags")]
     pub tags: Option<Tags>,
 }
 
-decode_struct!(Approach {
-    "uuid" => uuid,
-    "slug" => slug,
-    "title" => title,
-    "blurb" => blurb,
-    "authors" => authors,
-    "contributors" => contributors,
-    "tags" => tags,
-});
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct ApproachesConfig {
+    #[serde(skip_serializing_if = "ApproachesIntroduction::is_unset")]
     pub introduction: ApproachesIntroduction,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub approaches: Vec<Approach>,
 }
 
-decode_struct!(ApproachesConfig { "introduction" => introduction, "approaches" => approaches });
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Article {
     pub uuid: String,
     pub slug: String,
     pub title: String,
     pub blurb: String,
     pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub contributors: Vec<String>,
 }
 
-decode_struct!(Article {
-    "uuid" => uuid,
-    "slug" => slug,
-    "title" => title,
-    "blurb" => blurb,
-    "authors" => authors,
-    "contributors" => contributors,
-});
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct ArticlesConfig {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub articles: Vec<Article>,
 }
 
-decode_struct!(ArticlesConfig { "articles" => articles });
-
-/// Parses the JSON file at `path`. Returns `None` if the file is empty.
-/// Exits with an error message if the file cannot be read or decoded.
-fn parse_file_with<T>(
-    path: &str,
-    decode: impl FnOnce(&mut Decoder) -> jsony::Result<T>,
-) -> Option<T> {
+/// Returns the contents of the file at `path`, or `None` if it is empty.
+/// Exits with an error message if the file cannot be read.
+fn read_file(path: &str) -> Option<String> {
     let contents = std::fs::read(path).unwrap_or_else(|_| {
         eprintln!("Error: cannot open: {path}");
         std::process::exit(1);
     });
-    if contents.is_empty() {
-        return None;
-    }
-    let contents = String::from_utf8_lossy(&contents);
-    match decode(&mut Decoder::new(&contents)) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            let details = jsony::located_message(&e, &contents);
-            eprintln!("JSON parsing error:\n{path}{details}");
-            std::process::exit(1);
-        }
-    }
+    (!contents.is_empty()).then(|| String::from_utf8_lossy(&contents).into_owned())
+}
+
+/// Decodes `contents` as a `T`, exiting with an error message on failure.
+fn decode<T: DeserializeOwned>(path: &str, contents: &str) -> T {
+    serde_json::from_str(contents).unwrap_or_else(|e| {
+        eprintln!("JSON parsing error:\n{path}: {e}");
+        std::process::exit(1);
+    })
 }
 
 /// Parses the JSON file at `path` as a `T`. Returns the default `T` if the
 /// file is empty. Exits with an error message if the file cannot be read or
 /// decoded.
-pub fn parse_file<T: Decode + Default>(path: &str) -> T {
-    parse_file_with(path, T::decode).unwrap_or_default()
+pub fn parse_file<T: DeserializeOwned + Default>(path: &str) -> T {
+    read_file(path).map_or_else(T::default, |contents| decode(path, &contents))
 }

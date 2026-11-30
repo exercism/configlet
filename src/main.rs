@@ -7,12 +7,9 @@ mod fmt;
 mod fs;
 mod generate;
 mod info;
-mod json;
-mod jsony;
 mod lint;
 mod log;
 mod path;
-mod pretty;
 mod sync;
 #[cfg(test)]
 mod test_support;

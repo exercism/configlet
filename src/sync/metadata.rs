@@ -3,10 +3,9 @@
 
 use super::{SpecBySlug, padding, spec_slug, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions, show_error};
-use crate::fmt::exercises::{PrettyMode, pretty_exercise_config};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
-use crate::types::{ExerciseConfig, ExerciseConfigKey, ExerciseKind};
+use crate::types::{ExerciseConfig, ExerciseKind};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct UpstreamMetadata {
@@ -43,14 +42,6 @@ pub fn update(e: &mut ExerciseConfig, m: &UpstreamMetadata) {
     e.blurb = m.blurb.clone();
     e.source = m.source.clone();
     e.source_url = m.source_url.clone();
-    let mut add_key = |present: bool, key| {
-        if present && !e.original_key_order.contains(&key) {
-            e.original_key_order.push(key);
-        }
-    };
-    add_key(!m.blurb.is_empty(), ExerciseConfigKey::Blurb);
-    add_key(m.source.is_some(), ExerciseConfigKey::Source);
-    add_key(m.source_url.is_some(), ExerciseConfigKey::SourceUrl);
 }
 
 /// Prints a message for each Practice Exercise with outdated metadata, and
@@ -110,7 +101,7 @@ pub fn check_or_update(
 
     if opts.update && !to_write.is_empty() && (opts.yes || user_says_yes(SyncKind::Metadata)) {
         for (path, config) in &to_write {
-            crate::fs::write(path, pretty_exercise_config(config, PrettyMode::Sync));
+            crate::fs::write(path, config.to_pretty_json());
         }
         let s = if to_write.len() > 1 { "s" } else { "" };
         log::normal(format!(
@@ -180,7 +171,7 @@ mod tests {
         e.contributors = Some(vec!["foo".into()]);
         e.files.solution = vec!["foo".into()];
         e.files.test = vec!["foo".into()];
-        e.files.example = vec!["foo".into()];
+        e.files.example = Some(vec!["foo".into()]);
         e.blurb = blurb.into();
         e.source = source.map(String::from);
         e.source_url = source_url.map(String::from);
@@ -189,24 +180,19 @@ mod tests {
 
     #[test]
     fn update_sets_blurb_source_and_source_url() {
-        use ExerciseConfigKey::*;
         let blurb = "This is a really good exercise.";
         let source = Some("From a conversation with ee7.");
         let m = metadata("", blurb, source, Some("https://example.com"));
         let mut e = config("", None, None);
         update(&mut e, &m);
-        let mut expected = config(blurb, source, Some("https://example.com"));
-        expected.original_key_order = vec![Blurb, Source, SourceUrl];
-        assert_eq!(e, expected);
+        assert_eq!(e, config(blurb, source, Some("https://example.com")));
         assert!(is_up_to_date(&e, &m));
 
         // It removes a `source_url` that previously existed.
         let m = metadata("", blurb, source, None);
         let mut e = config("", source, Some("https://example.com"));
         update(&mut e, &m);
-        let mut expected = config(blurb, source, None);
-        expected.original_key_order = vec![Blurb, Source];
-        assert_eq!(e, expected);
+        assert_eq!(e, config(blurb, source, None));
         assert!(is_up_to_date(&e, &m));
     }
 }

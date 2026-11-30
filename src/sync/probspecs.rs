@@ -2,9 +2,9 @@
 
 use crate::cli::{show_error, show_error_without_help};
 use crate::exec::{clone_exercism_repo, git, git_check};
-use crate::json::Value;
 use crate::log;
 use crate::path::join_all;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -214,24 +214,24 @@ fn flatten(
 ) -> Result<(), String> {
     let get_str = |node: &Value, key: &str| -> Result<String, String> {
         node.get(key)
-            .map(|v| v.as_str().to_string())
+            .map(|v| v.as_str().unwrap_or_default().to_string())
             .ok_or_else(|| format!("key not found: {key}"))
     };
-    if node.has_key("uuid") {
-        if let Value::Object(o) = &mut node
-            && let Some((_, Value::String(d))) = o.0.iter_mut().find(|(k, _)| k == "description")
-        {
+    if node.get("uuid").is_some() {
+        if let Some(Value::String(d)) = node.get_mut("description") {
             *d = format!("{prefix}{d}");
         }
         cases.push(ProbSpecsTestCase {
             uuid: get_str(&node, "uuid")?,
             description: get_str(&node, "description")?,
-            reimplements: node.get("reimplements").map(|v| v.as_str().to_string()),
+            reimplements: node
+                .get("reimplements")
+                .map(|v| v.as_str().unwrap_or_default().to_string()),
             json: node,
         });
-    } else if node.has_key("cases") {
+    } else if node.get("cases").is_some() {
         let prefix = match node.get("description") {
-            Some(d) => format!("{prefix}{} -> ", d.as_str()),
+            Some(d) => format!("{prefix}{} -> ", d.as_str().unwrap_or_default()),
             None => prefix.to_string(),
         };
         let Some(Value::Array(children)) = node.get("cases").cloned() else {
@@ -251,15 +251,9 @@ pub fn canonical_tests(dir: &str, slug: &str) -> Vec<ProbSpecsTestCase> {
     if !crate::path::file_exists(&path) {
         return vec![];
     }
-    let mut contents = crate::fs::read(&path);
-    if slug == "grains" {
-        // Avoid integers that are too large for a 64-bit signed integer.
-        contents = contents
-            .replace("92233720368547758", "92233720368547758.0")
-            .replace("184467440737095516", "184467440737095516.0");
-    }
     let mut cases = vec![];
-    crate::json::parse(&contents, &path)
+    serde_json::from_str(&crate::fs::read(&path))
+        .map_err(|e| format!("{path}: {e}"))
         .and_then(|j| flatten(j, "", &mut cases))
         .unwrap_or_else(|e| show_error(&e));
     cases
@@ -281,13 +275,16 @@ mod tests {
             "property": "accumulate", "input": {"list": [], "accumulator": "(x) => x * x"}, "expected": []}"#;
         assert_eq!(
             accumulate[0].json,
-            crate::json::parse(expected, "").unwrap()
+            serde_json::from_str::<Value>(expected).unwrap()
         );
         let acronym = canonical_tests(&dir, "acronym");
         assert!(acronym.len() >= 9);
         let expected = r#"{"uuid": "1e22cceb-c5e4-4562-9afe-aef07ad1eaf4", "description": "basic",
             "property": "abbreviate", "input": {"phrase": "Portable Network Graphics"}, "expected": "PNG"}"#;
-        assert_eq!(acronym[0].json, crate::json::parse(expected, "").unwrap());
+        assert_eq!(
+            acronym[0].json,
+            serde_json::from_str::<Value>(expected).unwrap()
+        );
         // Each description includes the descriptions of the enclosing groups.
         let high_scores = canonical_tests(&dir, "high-scores");
         assert!(

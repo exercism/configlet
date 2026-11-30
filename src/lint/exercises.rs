@@ -2,12 +2,12 @@
 
 use super::validators::*;
 use crate::fs::sorted_subdirs;
-use crate::json::Value;
 use crate::path::{dir_exists, join, join_all};
+use serde_json::Value;
 
 fn has_valid_representer(data: &Value, path: &str) -> bool {
     const K: &str = "representer";
-    if !data.has_key(K) {
+    if !data.get(K).is_some() {
         return true;
     }
     has_object(data, K, path, "", true)
@@ -253,7 +253,7 @@ pub fn concept_docs_exist(track_dir: &str) -> bool {
 fn is_active_track(track_dir: &str) -> bool {
     std::fs::read_to_string(join(track_dir, "config.json"))
         .ok()
-        .and_then(|c| crate::json::parse(&c, "").ok())
+        .and_then(|c| serde_json::from_str::<Value>(&c).ok())
         .is_some_and(|j| {
             matches!(j, Value::Object(_)) && j.get("active") == Some(&Value::Bool(true))
         })
@@ -302,7 +302,7 @@ mod tests {
             s.push_str(&format!(r#", "problem_specifications_slug": {v}"#));
         }
         s.push('}');
-        crate::json::parse(&s, "").unwrap()
+        serde_json::from_str(&s).unwrap()
     }
 
     #[test]
@@ -321,7 +321,7 @@ mod tests {
         ));
         assert!(!ok(
             "44444444-4444-4444-8444-444444444444",
-            Some(Value::Int(42))
+            Some(Value::from(42))
         ));
     }
 

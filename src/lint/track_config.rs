@@ -1,10 +1,10 @@
 //! Checks of the track `config.json` file.
 
 use super::validators::*;
-use crate::json::Value;
 use crate::log::warn;
 use crate::path::join;
 use crate::types::{ConceptExercise, PracticeExercise, Status, TrackConfig};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const STATUSES: Allowed = Allowed {
@@ -66,7 +66,7 @@ fn has_valid_online_editor(data: &Value, path: &str) -> bool {
 
 fn has_valid_files(data: &Value, path: &str) -> bool {
     const F: &str = "files";
-    if !data.has_key(F) {
+    if !data.get(F).is_some() {
         return true;
     }
     if !has_object(data, F, path, "", false) {
@@ -225,12 +225,12 @@ pub fn is_valid_practice_exercise(data: &Value, context: &str, path: &str) -> bo
     }
     if let (Some(Value::String(slug)), Some(status)) = (data.get("slug"), data.get("status"))
         && slug == "hello-world"
-        && status.as_str() != "active"
+        && status.as_str() != Some("active")
     {
         let msg = format!(
             "The hello-world Practice Exercise has a `status` of {}, but for that exercise, either the value \
              must be `active` or the key/value pair must be omitted (which implies `active`)",
-            q(status.as_str())
+            q(status.as_str().unwrap_or_default())
         );
         print_error(&msg, path, "");
         return false;
@@ -962,8 +962,9 @@ fn slugs_in(data: &Value, keys: &[&str]) -> BTreeSet<String> {
             None => return BTreeSet::new(),
         }
     }
-    v.elems()
-        .iter()
+    v.as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|e| match e.get("slug") {
             Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,

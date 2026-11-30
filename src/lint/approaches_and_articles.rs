@@ -2,8 +2,8 @@
 
 use super::validators::*;
 use crate::fs::sorted_subdirs;
-use crate::json::Value;
 use crate::path::{dir_exists, file_exists, join, join_all, parent};
+use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DocumentKind {
@@ -71,7 +71,7 @@ fn has_valid_introduction(data: &Value, path: &str) -> bool {
         ];
         ok = checks.iter().all(|&ok| ok);
     }
-    if data.has_key(K) {
+    if data.get(K).is_some() {
         let intro_path = join(parent(path), "introduction.md");
         let msg = format!(
             "The config.json '{K}' object is present, but there is no corresponding introduction file at the below location"
@@ -153,7 +153,7 @@ fn is_valid_approach_or_article(
     if !checks.iter().all(|&ok| ok) {
         return false;
     }
-    let slug = data.get("slug").unwrap().as_str();
+    let slug = data.get("slug").and_then(Value::as_str).unwrap_or_default();
     let dir = parent(path);
     let slug_dir = join(&dir, slug);
     let start =
@@ -206,9 +206,9 @@ fn is_valid_config(data: &Value, path: &str, kind: DocumentKind) -> bool {
     }
     let slugs: Vec<&str> = data
         .get(key)
-        .map(Value::elems)
-        .unwrap_or_default()
-        .iter()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter_map(|e| match e.get("slug") {
             Some(Value::String(s)) => Some(s.as_str()),
             _ => None,
