@@ -1,9 +1,9 @@
 //! Checks of the track `config.json` file.
 
 use super::validators::*;
+use crate::config::{ConceptExercise, PracticeExercise, Status, TrackConfig};
 use crate::log::warn;
 use crate::path::join;
-use crate::types::{ConceptExercise, PracticeExercise, Status, TrackConfig};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

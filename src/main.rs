@@ -1,19 +1,21 @@
 //! configlet: the official tool for managing Exercism language track repositories.
 
 mod cli;
+mod config;
 mod create;
-mod exec;
 mod fmt;
 mod fs;
 mod generate;
+mod git;
 mod info;
 mod lint;
 mod log;
 mod path;
+mod probspecs;
+mod prompt;
 mod sync;
 #[cfg(test)]
 mod test_support;
-mod types;
 mod uuid;
 
 use cli::{Action, Shell};
@@ -57,7 +59,7 @@ fn main() {
                 Shell::Zsh => include_str!("../completions/configlet.zsh"),
             }
         ),
-        Action::Config { .. } => println!("{}", sync::probspecs::ProbSpecsDir::cache_dir()),
+        Action::Config { .. } => println!("{}", probspecs::ProbSpecsDir::cache_dir()),
         Action::Create(opts) => create::create(track_dir, opts),
         Action::Fmt(opts) => fmt::fmt(track_dir, opts),
         Action::Generate(opts) => generate::generate(track_dir, opts),

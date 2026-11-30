@@ -1,10 +1,10 @@
 //! `configlet info`: print some information about the track.
 
 use crate::cli::{current_dir, show_error};
+use crate::config::{Status, TrackConfig};
 use crate::log::{BLUE, COLOR_STDOUT, colored};
 use crate::path::{file_exists, join};
-use crate::sync::probspecs::ProbSpecsDir;
-use crate::types::{Status, TrackConfig};
+use crate::probspecs::ProbSpecsDir;
 use std::collections::BTreeSet;
 
 fn header(s: &str) -> String {

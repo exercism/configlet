@@ -1,14 +1,13 @@
 //! `configlet create`: add a new exercise, approach or article.
 
 use crate::cli::{CreateOptions, SyncKind, SyncOptions, TestsMode, Verbosity};
-use crate::fmt::track_config::pretty_track_config;
-use crate::fmt::{pretty_approaches_config, pretty_articles_config};
+use crate::config::to_pretty_json;
+use crate::config::*;
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
+use crate::probspecs::ProbSpecsDir;
 use crate::sync::metadata::{UpstreamMetadata, parse_metadata_toml};
-use crate::sync::probspecs::ProbSpecsDir;
-use crate::sync::{TrackExerciseSlugs, sync_impl, to_filepaths};
-use crate::types::*;
+use crate::sync::{sync_impl, to_filepaths};
 use crate::uuid::new_uuid;
 
 fn fail(msg: &str) -> ! {
@@ -40,7 +39,7 @@ fn kebab_to_title_case(slug: &str) -> String {
 fn exercise_dir(track_dir: &str, slug: &str) -> String {
     let track_config_path = join(track_dir, "config.json");
     let track_config: TrackConfig = parse_file(&track_config_path);
-    let slugs = TrackExerciseSlugs::new(&track_config.exercises, "", &track_config_path);
+    let slugs = track_config.exercises.slugs("", &track_config_path);
     let kind = if slugs.concept.iter().any(|s| s == slug) {
         "concept"
     } else if slugs.practice.iter().any(|s| s == slug) {
@@ -85,7 +84,7 @@ fn create_approach(slug: &str, exercise: &str, exercise_dir: &str) {
             title: title.clone(),
             ..Default::default()
         });
-        crate::fs::write(&config_path, pretty_approaches_config(&config));
+        crate::fs::write(&config_path, to_pretty_json(&config));
     }
     create_approach_or_article(&dir, slug, "snippet.txt", &title);
     println!("Created approach '{slug}' for the exercise '{exercise}'.");
@@ -108,7 +107,7 @@ fn create_article(slug: &str, exercise: &str, exercise_dir: &str) {
             title: title.clone(),
             ..Default::default()
         });
-        crate::fs::write(&config_path, pretty_articles_config(&config));
+        crate::fs::write(&config_path, to_pretty_json(&config));
     }
     create_approach_or_article(&dir, slug, "snippet.md", &title);
     println!("Created article '{slug}' for the exercise '{exercise}'.");
@@ -118,7 +117,7 @@ fn create_article(slug: &str, exercise: &str, exercise_dir: &str) {
 fn track_config_without_exercise(track_dir: &str, slug: &str) -> (TrackConfig, String) {
     let path = join(track_dir, "config.json");
     let track_config: TrackConfig = parse_file(&path);
-    let slugs = TrackExerciseSlugs::new(&track_config.exercises, "", &path);
+    let slugs = track_config.exercises.slugs("", &path);
     for (kind, slugs) in [("concept", &slugs.concept), ("practice", &slugs.practice)] {
         if slugs.iter().any(|s| s == slug) {
             fail(&format!(
@@ -186,7 +185,7 @@ fn create_concept_exercise(opts: &CreateOptions, track_dir: &str) {
         uuid: new_uuid(),
         ..Default::default()
     });
-    crate::fs::write(&path, pretty_track_config(&track_config));
+    crate::fs::write(&path, track_config.to_pretty_json());
     let docs_dir = join_all(&[track_dir, "exercises", "concept", slug, ".docs"]);
     crate::fs::write(&join(&docs_dir, "introduction.md"), "");
     crate::fs::write(&join(&docs_dir, "instructions.md"), "");
@@ -229,7 +228,7 @@ fn create_practice_exercise(opts: &CreateOptions, track_dir: &str) {
         difficulty: opts.difficulty.unwrap_or(1),
         ..Default::default()
     });
-    crate::fs::write(&path, pretty_track_config(&track_config));
+    crate::fs::write(&path, track_config.to_pretty_json());
     crate::fs::write(
         &join_all(&[
             track_dir,

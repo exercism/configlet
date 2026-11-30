@@ -1,7 +1,7 @@
 //! The cached clone of the problem-specifications repo, and its test cases.
 
 use crate::cli::{show_error, show_error_without_help};
-use crate::exec::{clone_exercism_repo, git, git_check};
+use crate::git::{clone_exercism_repo, git, git_check};
 use crate::log;
 use crate::path::join_all;
 use serde_json::Value;

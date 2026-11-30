@@ -5,31 +5,21 @@
 mod docs;
 mod filepaths;
 pub mod metadata;
-pub mod probspecs;
 mod tests;
 
 pub use filepaths::to_filepaths;
 
 use crate::cli::{SyncKind, SyncOptions, TestsMode, show_error};
+use crate::config::{TrackConfig, parse_file};
 use crate::log;
 use crate::path::join;
-use crate::types::{Exercises, TrackConfig, parse_file};
-use probspecs::ProbSpecsDir;
+use crate::probspecs::ProbSpecsDir;
 use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 
-/// Reads a line from stdin, without the line ending. Exits if stdin is closed.
-pub fn read_line() -> String {
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(n) if n > 0 => line.trim_end_matches(['\n', '\r']).to_string(),
-        _ => show_error("EOF reached"),
-    }
-}
-
 /// Asks the user whether to sync the given `kind`, and returns true if they confirm.
 fn user_says_yes(kind: SyncKind) -> bool {
-    crate::fmt::user_says_yes(&format!("sync the above {}", kind.as_str()))
+    crate::prompt::confirm(&format!("sync the above {}", kind.as_str()))
 }
 
 fn validate(opts: &SyncOptions) {
@@ -72,51 +62,6 @@ You can either:
     }
 }
 
-/// The slugs of the exercises to operate on, in alphabetical order.
-pub struct TrackExerciseSlugs {
-    pub concept: Vec<String>,
-    /// The Practice Exercises that are not deprecated.
-    pub practice: Vec<String>,
-}
-
-impl TrackExerciseSlugs {
-    /// Returns the exercise slugs on the track. If `user_exercise` is not
-    /// empty, returns only that slug. If that exercise is not on the track,
-    /// prints an error and exits.
-    pub fn new(exercises: &Exercises, user_exercise: &str, track_config_path: &str) -> Self {
-        let mut concept: Vec<String> = exercises.concept.iter().map(|e| e.slug.clone()).collect();
-        let mut practice: Vec<String> = exercises
-            .practice
-            .iter()
-            .filter(|e| e.status != crate::types::Status::Deprecated)
-            .map(|e| e.slug.clone())
-            .collect();
-        concept.sort();
-        practice.sort();
-        if user_exercise.is_empty() {
-            return TrackExerciseSlugs { concept, practice };
-        }
-        let only = vec![user_exercise.to_string()];
-        if concept.iter().any(|s| s == user_exercise) {
-            TrackExerciseSlugs {
-                concept: only,
-                practice: vec![],
-            }
-        } else if practice.iter().any(|s| s == user_exercise) {
-            TrackExerciseSlugs {
-                concept: vec![],
-                practice: only,
-            }
-        } else {
-            eprintln!(
-                "The `-e, --exercise` option was used to specify an exercise slug, but `{user_exercise}` \
-                 is not an slug in the track config:\n{track_config_path}"
-            );
-            std::process::exit(1);
-        }
-    }
-}
-
 /// Maps a Practice Exercise slug to its `problem_specifications_slug`, for
 /// the exercises with a name that differs in problem-specifications.
 pub type SpecBySlug = HashMap<String, String>;
@@ -131,8 +76,9 @@ fn spec_slug<'a>(spec_by_slug: &'a SpecBySlug, slug: &'a str) -> &'a str {
 pub fn sync_impl(track_dir: &str, opts: &SyncOptions) -> BTreeSet<SyncKind> {
     let track_config_path = join(track_dir, "config.json");
     let track_config: TrackConfig = parse_file(&track_config_path);
-    let slugs =
-        TrackExerciseSlugs::new(&track_config.exercises, &opts.exercise, &track_config_path);
+    let slugs = track_config
+        .exercises
+        .slugs(&opts.exercise, &track_config_path);
     let spec_by_slug: SpecBySlug = track_config
         .exercises
         .practice

@@ -1,11 +1,11 @@
 //! Syncing Practice Exercise `.meta/tests.toml` files with the canonical test
 //! cases in problem-specifications.
 
-use super::probspecs::{ProbSpecsDir, ProbSpecsTestCase, canonical_tests};
 use super::{SpecBySlug, spec_slug};
 use crate::cli::{SyncOptions, TestsMode, show_error};
 use crate::log;
 use crate::path::{file_exists, join, join_all};
+use crate::probspecs::{ProbSpecsDir, ProbSpecsTestCase, canonical_tests};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -346,7 +346,7 @@ fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Decision {
             pretty(&r.json)
         ),
     }
-    let decision = match super::read_line().to_lowercase().as_str() {
+    let decision = match crate::prompt::read_line().to_lowercase().as_str() {
         "y" | "yes" if reimplemented.is_some() => Decision::Replace,
         "y" | "yes" => Decision::Include,
         "n" | "no" => Decision::Exclude,

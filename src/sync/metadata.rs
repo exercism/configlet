@@ -3,9 +3,9 @@
 
 use super::{SpecBySlug, padding, spec_slug, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions, show_error};
+use crate::config::{ExerciseConfig, PracticeExerciseConfig, parse_file};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
-use crate::types::{ExerciseConfig, PracticeExerciseConfig, parse_file};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct UpstreamMetadata {
@@ -116,7 +116,7 @@ pub fn check_or_update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::PracticeExerciseFiles;
+    use crate::config::PracticeExerciseFiles;
 
     fn metadata(
         title: &str,

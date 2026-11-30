@@ -1,11 +1,11 @@
 //! Populating empty `files` values in exercise `.meta/config.json` files from
 //! the patterns in the track `config.json` file.
 
-use super::{TrackExerciseSlugs, padding, user_says_yes};
+use super::{padding, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions};
+use crate::config::{ExerciseConfig, ExerciseKind, ExerciseSlugs, FilePatterns};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
-use crate::types::{ExerciseConfig, ExerciseKind, FilePatterns};
 
 fn kebab_to_camel_or_pascal(slug: &str, capitalize_first: bool) -> String {
     let mut result = String::with_capacity(slug.len());
@@ -94,7 +94,7 @@ pub fn update(e: &mut ExerciseConfig, patterns: &FilePatterns, slug: &str) {
 /// Returns true if the filepaths are synced afterwards.
 pub fn check_or_update(
     opts: &SyncOptions,
-    slugs: &TrackExerciseSlugs,
+    slugs: &ExerciseSlugs,
     patterns: &FilePatterns,
     practice_dir: &str,
     concept_dir: &str,
@@ -154,7 +154,7 @@ pub fn check_or_update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{
+    use crate::config::{
         ConceptExerciseConfig, ConceptExerciseFiles, PracticeExerciseConfig, PracticeExerciseFiles,
     };
 

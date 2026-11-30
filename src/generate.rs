@@ -2,9 +2,9 @@
 //! from `introduction.md.tpl` files.
 
 use crate::cli::UpdateOptions;
+use crate::config::TrackConfig;
 use crate::log::{self, RED, colored};
 use crate::path::{dir_exists, file_exists, join, join_all, relative};
-use crate::types::TrackConfig;
 use std::collections::HashMap;
 
 const WHITESPACE: [char; 6] = [' ', '\t', '\x0b', '\r', '\n', '\x0c'];
@@ -263,7 +263,7 @@ pub fn generate(track_dir: &str, opts: &UpdateOptions) {
     }
     let s = if opts.exercise.is_empty() { "s" } else { "" };
     if !opts.update
-        || !(opts.yes || crate::fmt::user_says_yes(&format!("Generate (update) the above file{s}")))
+        || !(opts.yes || crate::prompt::confirm(&format!("Generate (update) the above file{s}")))
     {
         std::process::exit(1);
     }
