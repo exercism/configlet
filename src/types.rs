@@ -283,10 +283,9 @@ Thank you.
 --------------------------------------------------------------------------------
 ";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExerciseKind {
     Concept,
-    #[default]
     Practice,
 }
 
@@ -299,17 +298,26 @@ impl ExerciseKind {
     }
 }
 
-/// The `files` of an exercise `.meta/config.json` file. A Concept Exercise
-/// has `exemplar` files, and a Practice Exercise has `example` files.
+/// The `files` of a Concept Exercise `.meta/config.json` file.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
-pub struct ExerciseFiles {
+pub struct ConceptExerciseFiles {
     pub solution: Vec<String>,
     pub test: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exemplar: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub example: Option<Vec<String>>,
+    pub exemplar: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub editor: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub invalidator: Vec<String>,
+}
+
+/// The `files` of a Practice Exercise `.meta/config.json` file.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PracticeExerciseFiles {
+    pub solution: Vec<String>,
+    pub test: Vec<String>,
+    pub example: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub editor: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -330,21 +338,41 @@ fn is_none_or_empty_map(v: &Option<Map<String, Value>>) -> bool {
     v.as_ref().is_none_or(Map::is_empty)
 }
 
-/// An exercise `.meta/config.json` file. Only a Concept Exercise has
-/// `forked_from`, and only a Practice Exercise has `test_runner`.
+/// A Concept Exercise `.meta/config.json` file.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
-pub struct ExerciseConfig {
-    #[serde(skip)]
-    pub kind: ExerciseKind,
+pub struct ConceptExerciseConfig {
     pub authors: Vec<String>,
     #[serde(skip_serializing_if = "is_none_or_empty")]
     pub contributors: Option<Vec<String>>,
-    pub files: ExerciseFiles,
+    pub files: ConceptExerciseFiles,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub language_versions: String,
     #[serde(skip_serializing_if = "is_none_or_empty")]
     pub forked_from: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub representer: Option<Representer>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    pub blurb: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(skip_serializing_if = "is_none_or_empty_map")]
+    pub custom: Option<Map<String, Value>>,
+}
+
+/// A Practice Exercise `.meta/config.json` file.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PracticeExerciseConfig {
+    pub authors: Vec<String>,
+    #[serde(skip_serializing_if = "is_none_or_empty")]
+    pub contributors: Option<Vec<String>>,
+    pub files: PracticeExerciseFiles,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub language_versions: String,
     #[serde(skip_serializing_if = "is_none_or_true")]
     pub test_runner: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -360,41 +388,37 @@ pub struct ExerciseConfig {
     pub custom: Option<Map<String, Value>>,
 }
 
+/// An exercise `.meta/config.json` file. The file has no key that says which
+/// kind of exercise it belongs to, so the caller passes the kind in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExerciseConfig {
+    Concept(ConceptExerciseConfig),
+    Practice(PracticeExerciseConfig),
+}
+
 impl ExerciseConfig {
     pub fn new(kind: ExerciseKind) -> Self {
-        ExerciseConfig {
-            kind,
-            ..Default::default()
+        match kind {
+            ExerciseKind::Concept => ExerciseConfig::Concept(Default::default()),
+            ExerciseKind::Practice => ExerciseConfig::Practice(Default::default()),
         }
-        .for_kind()
-    }
-
-    /// Removes the keys that don't belong to this kind of exercise, and adds
-    /// an empty `exemplar` or `example` array if it is missing.
-    fn for_kind(mut self) -> Self {
-        let files = &mut self.files;
-        match self.kind {
-            ExerciseKind::Concept => {
-                files.exemplar.get_or_insert_default();
-                files.example = None;
-                self.test_runner = None;
-            }
-            ExerciseKind::Practice => {
-                files.example.get_or_insert_default();
-                files.exemplar = None;
-                self.forked_from = None;
-            }
-        }
-        self
     }
 
     /// Parses the exercise config file at `path`, exiting with an error
     /// message if it is not valid JSON.
     pub fn parse_file(kind: ExerciseKind, path: &str) -> Self {
-        let e = read_file(path).map_or_else(ExerciseConfig::default, |contents| {
-            decode::<ExerciseConfig>(path, &contents)
-        });
-        ExerciseConfig { kind, ..e }.for_kind()
+        match kind {
+            ExerciseKind::Concept => ExerciseConfig::Concept(parse_file(path)),
+            ExerciseKind::Practice => ExerciseConfig::Practice(parse_file(path)),
+        }
+    }
+
+    pub fn authors_mut(&mut self) -> &mut Vec<String> {
+        match self {
+            ExerciseConfig::Concept(c) => &mut c.authors,
+            ExerciseConfig::Practice(p) => &mut p.authors,
+        }
     }
 
     /// Returns the config as pretty-printed JSON, omitting optional keys

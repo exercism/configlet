@@ -165,7 +165,7 @@ fn create_files(
         if !opts.author.is_empty() {
             let config_path = join_all(&[&exercise_dir, ".meta", "config.json"]);
             let mut config = ExerciseConfig::parse_file(kind, &config_path);
-            config.authors.push(opts.author.clone());
+            config.authors_mut().push(opts.author.clone());
             crate::fs::write(&config_path, config.to_pretty_json());
         }
     });

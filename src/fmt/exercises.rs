@@ -10,9 +10,12 @@ pub fn format_exercise_config_file(kind: ExerciseKind, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ExerciseFiles, Representer};
+    use crate::types::{
+        ConceptExerciseConfig, ConceptExerciseFiles, PracticeExerciseConfig, PracticeExerciseFiles,
+        Representer,
+    };
     use ExerciseKind::*;
-    use serde_json::{Map, Value, json};
+    use serde_json::{Map, json};
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -36,49 +39,74 @@ mod tests {
 
     #[test]
     fn omits_optional_keys_with_empty_values() {
-        for (kind, key) in [(Concept, "exemplar"), (Practice, "example")] {
-            let mut e = ExerciseConfig::new(kind);
-            e.contributors = Some(vec![]);
-            e.forked_from = Some(vec![]);
-            e.custom = Some(Map::new());
-            assert_eq!(e.to_pretty_json(), empty_contents(key));
-        }
+        let concept = ExerciseConfig::Concept(ConceptExerciseConfig {
+            contributors: Some(vec![]),
+            forked_from: Some(vec![]),
+            custom: Some(Map::new()),
+            ..Default::default()
+        });
+        assert_eq!(concept.to_pretty_json(), empty_contents("exemplar"));
+
+        let practice = ExerciseConfig::Practice(PracticeExerciseConfig {
+            contributors: Some(vec![]),
+            custom: Some(Map::new()),
+            ..Default::default()
+        });
+        assert_eq!(practice.to_pretty_json(), empty_contents("example"));
     }
 
     #[test]
     fn omits_test_runner_true() {
-        let mut e = ExerciseConfig::new(Practice);
-        e.test_runner = Some(true);
+        let e = ExerciseConfig::Practice(PracticeExerciseConfig {
+            test_runner: Some(true),
+            ..Default::default()
+        });
         assert_eq!(e.to_pretty_json(), empty_contents("example"));
     }
 
     fn populated(kind: ExerciseKind) -> ExerciseConfig {
         let custom = r#"{"foo": true, "bar": 7, "baz": "hi", "stuff": [1, 2, 3], "my_object": {"foo": false, "bar": ["a", "b", "c"]}}"#;
-        let mut e = ExerciseConfig::new(kind);
-        e.authors = strings(&["author1"]);
-        e.contributors = Some(strings(&["contributor1"]));
-        let example = Some(strings(&[".meta/example.foo"]));
-        e.files = ExerciseFiles {
-            solution: strings(&["lasagna.foo"]),
-            test: strings(&["test_lasagna.foo"]),
-            exemplar: example.clone().filter(|_| kind == Concept),
-            example: example.filter(|_| kind == Practice),
-            editor: strings(&["extra_file.foo"]),
-            invalidator: vec![],
+        let p = PracticeExerciseConfig {
+            authors: strings(&["author1"]),
+            contributors: Some(strings(&["contributor1"])),
+            files: PracticeExerciseFiles {
+                solution: strings(&["lasagna.foo"]),
+                test: strings(&["test_lasagna.foo"]),
+                example: strings(&[".meta/example.foo"]),
+                editor: strings(&["extra_file.foo"]),
+                invalidator: vec![],
+            },
+            language_versions: ">=1.2.3".into(),
+            test_runner: Some(false),
+            representer: Some(Representer { version: 42 }),
+            icon: "myicon".into(),
+            blurb: "Learn about the basics of Foo.".into(),
+            source: Some("mysource".into()),
+            source_url: Some("https://example.com".into()),
+            custom: Some(serde_json::from_str(custom).unwrap()),
         };
-        e.language_versions = ">=1.2.3".into();
-        if kind == Concept {
-            e.forked_from = Some(strings(&["bar/lovely-lasagna"]));
-        } else {
-            e.test_runner = Some(false);
+        match kind {
+            Practice => ExerciseConfig::Practice(p),
+            Concept => ExerciseConfig::Concept(ConceptExerciseConfig {
+                authors: p.authors,
+                contributors: p.contributors,
+                files: ConceptExerciseFiles {
+                    solution: p.files.solution,
+                    test: p.files.test,
+                    exemplar: p.files.example,
+                    editor: p.files.editor,
+                    invalidator: p.files.invalidator,
+                },
+                language_versions: p.language_versions,
+                forked_from: Some(strings(&["bar/lovely-lasagna"])),
+                representer: p.representer,
+                icon: p.icon,
+                blurb: p.blurb,
+                source: p.source,
+                source_url: p.source_url,
+                custom: p.custom,
+            }),
         }
-        e.icon = "myicon".into();
-        e.representer = Some(Representer { version: 42 });
-        e.blurb = "Learn about the basics of Foo.".into();
-        e.source = Some("mysource".into());
-        e.source_url = Some("https://example.com".into());
-        e.custom = Some(serde_json::from_str(custom).unwrap());
-        e
     }
 
     fn populated_contents(kind: ExerciseKind) -> String {
@@ -101,59 +129,71 @@ mod tests {
         }
     }
 
-    /// Builds the canonical form of `e` by hand: all fields in the canonical
-    /// order, removing those with empty values.
+    /// Builds the canonical form of an exercise config `$e` by hand: all
+    /// fields in the canonical order, removing those with empty values.
+    /// `$example` names the `exemplar` or `example` files field, and
+    /// `$unique` gives the `forked_from` or `test_runner` key and value.
+    macro_rules! canonical {
+        ($e:ident, $example:ident, $unique:expr) => {{
+            let mut o = Map::new();
+            o.insert("authors".into(), json!($e.authors));
+            if let Some(c) = $e.contributors.as_ref().filter(|c| !c.is_empty()) {
+                o.insert("contributors".into(), json!(c));
+            }
+            let mut files = Map::new();
+            files.insert("solution".into(), json!($e.files.solution));
+            files.insert("test".into(), json!($e.files.test));
+            files.insert(stringify!($example).into(), json!($e.files.$example));
+            for (k, v) in [
+                ("editor", &$e.files.editor),
+                ("invalidator", &$e.files.invalidator),
+            ] {
+                if !v.is_empty() {
+                    files.insert(k.into(), json!(v));
+                }
+            }
+            o.insert("files".into(), files.into());
+            if !$e.language_versions.is_empty() {
+                o.insert("language_versions".into(), json!($e.language_versions));
+            }
+            if let Some((k, v)) = $unique {
+                o.insert(String::from(k), v);
+            }
+            if let Some(r) = $e.representer {
+                o.insert("representer".into(), json!({ "version": r.version }));
+            }
+            if !$e.icon.is_empty() {
+                o.insert("icon".into(), json!($e.icon));
+            }
+            o.insert("blurb".into(), json!($e.blurb));
+            for (k, v) in [("source", &$e.source), ("source_url", &$e.source_url)] {
+                if let Some(v) = v {
+                    o.insert(k.into(), json!(v));
+                }
+            }
+            if let Some(c) = $e.custom.as_ref().filter(|c| !c.is_empty()) {
+                o.insert("custom".into(), json!(c));
+            }
+            serde_json::to_string_pretty(&o).unwrap() + "\n"
+        }};
+    }
+
     fn canonical(e: &ExerciseConfig) -> String {
-        let mut o = Map::new();
-        o.insert("authors".into(), json!(e.authors));
-        if let Some(c) = e.contributors.as_ref().filter(|c| !c.is_empty()) {
-            o.insert("contributors".into(), json!(c));
+        match e {
+            ExerciseConfig::Concept(c) => canonical!(
+                c,
+                exemplar,
+                c.forked_from
+                    .as_ref()
+                    .filter(|f| !f.is_empty())
+                    .map(|f| ("forked_from", json!(f)))
+            ),
+            ExerciseConfig::Practice(p) => canonical!(
+                p,
+                example,
+                (p.test_runner == Some(false)).then(|| ("test_runner", json!(false)))
+            ),
         }
-        let mut files = Map::new();
-        files.insert("solution".into(), json!(e.files.solution));
-        files.insert("test".into(), json!(e.files.test));
-        for (k, v) in [
-            ("exemplar", &e.files.exemplar),
-            ("example", &e.files.example),
-        ] {
-            if let Some(v) = v {
-                files.insert(k.into(), json!(v));
-            }
-        }
-        for (k, v) in [
-            ("editor", &e.files.editor),
-            ("invalidator", &e.files.invalidator),
-        ] {
-            if !v.is_empty() {
-                files.insert(k.into(), json!(v));
-            }
-        }
-        o.insert("files".into(), Value::Object(files));
-        if !e.language_versions.is_empty() {
-            o.insert("language_versions".into(), json!(e.language_versions));
-        }
-        if let Some(f) = e.forked_from.as_ref().filter(|f| !f.is_empty()) {
-            o.insert("forked_from".into(), json!(f));
-        }
-        if e.test_runner == Some(false) {
-            o.insert("test_runner".into(), json!(false));
-        }
-        if let Some(r) = e.representer {
-            o.insert("representer".into(), json!({ "version": r.version }));
-        }
-        if !e.icon.is_empty() {
-            o.insert("icon".into(), json!(e.icon));
-        }
-        o.insert("blurb".into(), json!(e.blurb));
-        for (k, v) in [("source", &e.source), ("source_url", &e.source_url)] {
-            if let Some(v) = v {
-                o.insert(k.into(), json!(v));
-            }
-        }
-        if let Some(c) = e.custom.as_ref().filter(|c| !c.is_empty()) {
-            o.insert("custom".into(), json!(c));
-        }
-        serde_json::to_string_pretty(&o).unwrap() + "\n"
     }
 
     #[test]
@@ -176,33 +216,43 @@ mod tests {
             Concept,
             &format!("{dir}/exercises/concept/lasagna/.meta/config.json"),
         );
-        let mut expected = ExerciseConfig::new(Concept);
-        expected.authors = strings(&["neenjaw"]);
-        expected.contributors = Some(strings(&["angelikatyborska"]));
-        expected.files.solution = strings(&["lib/lasagna.ex"]);
-        expected.files.test = strings(&["test/lasagna_test.exs"]);
-        expected.files.exemplar = Some(strings(&[".meta/exemplar.ex"]));
-        expected.language_versions = ">=1.10".into();
-        expected.forked_from = Some(strings(&["csharp/lucians-luscious-lasagna"]));
-        expected.blurb = "Learn about the basics of Elixir by following a lasagna recipe.".into();
+        let expected = ExerciseConfig::Concept(ConceptExerciseConfig {
+            authors: strings(&["neenjaw"]),
+            contributors: Some(strings(&["angelikatyborska"])),
+            files: ConceptExerciseFiles {
+                solution: strings(&["lib/lasagna.ex"]),
+                test: strings(&["test/lasagna_test.exs"]),
+                exemplar: strings(&[".meta/exemplar.ex"]),
+                ..Default::default()
+            },
+            language_versions: ">=1.10".into(),
+            forked_from: Some(strings(&["csharp/lucians-luscious-lasagna"])),
+            blurb: "Learn about the basics of Elixir by following a lasagna recipe.".into(),
+            ..Default::default()
+        });
         assert_eq!(lasagna, expected);
 
         let darts = ExerciseConfig::parse_file(
             Practice,
             &format!("{dir}/exercises/practice/darts/.meta/config.json"),
         );
-        let mut expected = ExerciseConfig::new(Practice);
-        expected.authors = strings(&["jiegillet"]);
-        expected.contributors = Some(strings(&["angelikatyborska"]));
-        expected.files.solution = strings(&["lib/darts.ex"]);
-        expected.files.test = strings(&["test/darts_test.exs"]);
-        expected.files.example = Some(strings(&[".meta/example.ex"]));
-        expected.blurb =
-            "Write a function that returns the earned points in a single toss of a Darts game."
-                .into();
-        expected.source = Some(
-            "Inspired by an exercise created by a professor Della Paolera in Argentina".into(),
-        );
+        let expected = ExerciseConfig::Practice(PracticeExerciseConfig {
+            authors: strings(&["jiegillet"]),
+            contributors: Some(strings(&["angelikatyborska"])),
+            files: PracticeExerciseFiles {
+                solution: strings(&["lib/darts.ex"]),
+                test: strings(&["test/darts_test.exs"]),
+                example: strings(&[".meta/example.ex"]),
+                ..Default::default()
+            },
+            blurb:
+                "Write a function that returns the earned points in a single toss of a Darts game."
+                    .into(),
+            source: Some(
+                "Inspired by an exercise created by a professor Della Paolera in Argentina".into(),
+            ),
+            ..Default::default()
+        });
         assert_eq!(darts, expected);
     }
 }

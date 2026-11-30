@@ -5,7 +5,7 @@ use super::{SpecBySlug, padding, spec_slug, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions, show_error};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
-use crate::types::{ExerciseConfig, ExerciseKind};
+use crate::types::{ExerciseConfig, PracticeExerciseConfig, parse_file};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct UpstreamMetadata {
@@ -33,12 +33,12 @@ pub fn parse_metadata_toml(path: &str) -> UpstreamMetadata {
     }
 }
 
-fn is_up_to_date(e: &ExerciseConfig, m: &UpstreamMetadata) -> bool {
+fn is_up_to_date(e: &PracticeExerciseConfig, m: &UpstreamMetadata) -> bool {
     e.blurb == m.blurb && e.source == m.source && e.source_url == m.source_url
 }
 
 /// Sets the `blurb`, `source` and `source_url` of `e` to those in `m`.
-pub fn update(e: &mut ExerciseConfig, m: &UpstreamMetadata) {
+pub fn update(e: &mut PracticeExerciseConfig, m: &UpstreamMetadata) {
     e.blurb = m.blurb.clone();
     e.source = m.source.clone();
     e.source_url = m.source_url.clone();
@@ -71,7 +71,7 @@ pub fn check_or_update(
             log::normal(format!("[error] metadata: {slug}: missing {toml_path}"));
         } else if file_exists(&config_path) {
             let metadata = parse_metadata_toml(&toml_path);
-            let mut config = ExerciseConfig::parse_file(ExerciseKind::Practice, &config_path);
+            let mut config: PracticeExerciseConfig = parse_file(&config_path);
             if is_up_to_date(&config, &metadata) {
                 log::detailed(format!("[skip] metadata: up-to-date: {slug}"));
             } else {
@@ -79,7 +79,7 @@ pub fn check_or_update(
                 synced = false;
                 if opts.update {
                     update(&mut config, &metadata);
-                    to_write.push((config_path, config));
+                    to_write.push((config_path, ExerciseConfig::Practice(config)));
                 }
             }
         } else {
@@ -92,9 +92,9 @@ pub fn check_or_update(
             }
             synced = false;
             if opts.update {
-                let mut config = ExerciseConfig::new(ExerciseKind::Practice);
+                let mut config = PracticeExerciseConfig::default();
                 update(&mut config, &parse_metadata_toml(&toml_path));
-                to_write.push((config_path, config));
+                to_write.push((config_path, ExerciseConfig::Practice(config)));
             }
         }
     }
@@ -116,6 +116,7 @@ pub fn check_or_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::PracticeExerciseFiles;
 
     fn metadata(
         title: &str,
@@ -165,17 +166,25 @@ mod tests {
         );
     }
 
-    fn config(blurb: &str, source: Option<&str>, source_url: Option<&str>) -> ExerciseConfig {
-        let mut e = ExerciseConfig::new(ExerciseKind::Practice);
-        e.authors = vec!["foo".into()];
-        e.contributors = Some(vec!["foo".into()]);
-        e.files.solution = vec!["foo".into()];
-        e.files.test = vec!["foo".into()];
-        e.files.example = Some(vec!["foo".into()]);
-        e.blurb = blurb.into();
-        e.source = source.map(String::from);
-        e.source_url = source_url.map(String::from);
-        e
+    fn config(
+        blurb: &str,
+        source: Option<&str>,
+        source_url: Option<&str>,
+    ) -> PracticeExerciseConfig {
+        PracticeExerciseConfig {
+            authors: vec!["foo".into()],
+            contributors: Some(vec!["foo".into()]),
+            files: PracticeExerciseFiles {
+                solution: vec!["foo".into()],
+                test: vec!["foo".into()],
+                example: vec!["foo".into()],
+                ..Default::default()
+            },
+            blurb: blurb.into(),
+            source: source.map(String::from),
+            source_url: source_url.map(String::from),
+            ..Default::default()
+        }
     }
 
     #[test]

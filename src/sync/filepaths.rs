@@ -5,7 +5,7 @@ use super::{TrackExerciseSlugs, padding, user_says_yes};
 use crate::cli::{SyncKind, SyncOptions};
 use crate::log;
 use crate::path::{dir_exists, file_exists, join, join_all};
-use crate::types::{ExerciseConfig, ExerciseFiles, ExerciseKind, FilePatterns};
+use crate::types::{ExerciseConfig, ExerciseKind, FilePatterns};
 
 fn kebab_to_camel_or_pascal(slug: &str, capitalize_first: bool) -> String {
     let mut result = String::with_capacity(slug.len());
@@ -44,34 +44,44 @@ fn is_empty(files: &[String]) -> bool {
 
 /// Pairs each `files` value of an exercise with its pattern in the track config.
 fn fields<'a>(
-    files: &'a mut ExerciseFiles,
-    patterns: &'a FilePatterns,
-    kind: ExerciseKind,
+    e: &'a mut ExerciseConfig,
+    p: &'a FilePatterns,
 ) -> [(&'a mut Vec<String>, &'a Vec<String>); 5] {
-    let example = match kind {
-        ExerciseKind::Concept => (files.exemplar.get_or_insert_default(), &patterns.exemplar),
-        ExerciseKind::Practice => (files.example.get_or_insert_default(), &patterns.example),
-    };
-    [
-        (&mut files.solution, &patterns.solution),
-        (&mut files.test, &patterns.test),
-        (&mut files.editor, &patterns.editor),
-        (&mut files.invalidator, &patterns.invalidator),
-        example,
-    ]
+    match e {
+        ExerciseConfig::Concept(c) => {
+            let f = &mut c.files;
+            [
+                (&mut f.solution, &p.solution),
+                (&mut f.test, &p.test),
+                (&mut f.exemplar, &p.exemplar),
+                (&mut f.editor, &p.editor),
+                (&mut f.invalidator, &p.invalidator),
+            ]
+        }
+        ExerciseConfig::Practice(c) => {
+            let f = &mut c.files;
+            [
+                (&mut f.solution, &p.solution),
+                (&mut f.test, &p.test),
+                (&mut f.example, &p.example),
+                (&mut f.editor, &p.editor),
+                (&mut f.invalidator, &p.invalidator),
+            ]
+        }
+    }
 }
 
 /// Returns true if every `files` value of `e` is either non-empty or has no
 /// pattern in the track config.
 fn has_synced_filepaths(e: &mut ExerciseConfig, patterns: &FilePatterns) -> bool {
-    fields(&mut e.files, patterns, e.kind)
+    fields(e, patterns)
         .iter()
         .all(|(f, p)| p.is_empty() || !is_empty(f))
 }
 
 /// Sets each empty `files` value of `e` from its pattern in the track config.
 pub fn update(e: &mut ExerciseConfig, patterns: &FilePatterns, slug: &str) {
-    for (f, p) in fields(&mut e.files, patterns, e.kind) {
+    for (f, p) in fields(e, patterns) {
         if is_empty(f) && !p.is_empty() {
             *f = to_filepaths(p, slug);
         }
@@ -144,6 +154,9 @@ pub fn check_or_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{
+        ConceptExerciseConfig, ConceptExerciseFiles, PracticeExerciseConfig, PracticeExerciseFiles,
+    };
 
     fn strings(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -162,17 +175,28 @@ mod tests {
 
     #[test]
     fn synced_exercises_are_unchanged() {
-        for kind in [ExerciseKind::Concept, ExerciseKind::Practice] {
-            let mut config = ExerciseConfig::new(kind);
-            config.files.solution = strings(&["a"]);
-            config.files.test = strings(&["b"]);
-            *match kind {
-                ExerciseKind::Concept => &mut config.files.exemplar,
-                ExerciseKind::Practice => &mut config.files.example,
-            } = Some(strings(&["c"]));
-            config.files.editor = strings(&["d"]);
-            config.files.invalidator = strings(&["e"]);
-            let expected = config.clone();
+        let concept = ExerciseConfig::Concept(ConceptExerciseConfig {
+            files: ConceptExerciseFiles {
+                solution: strings(&["a"]),
+                test: strings(&["b"]),
+                exemplar: strings(&["c"]),
+                editor: strings(&["d"]),
+                invalidator: strings(&["e"]),
+            },
+            ..Default::default()
+        });
+        let practice = ExerciseConfig::Practice(PracticeExerciseConfig {
+            files: PracticeExerciseFiles {
+                solution: strings(&["a"]),
+                test: strings(&["b"]),
+                example: strings(&["c"]),
+                editor: strings(&["d"]),
+                invalidator: strings(&["e"]),
+            },
+            ..Default::default()
+        });
+        for expected in [concept, practice] {
+            let mut config = expected.clone();
             update(&mut config, &patterns(), "my-exercise");
             assert_eq!(config, expected);
         }
@@ -182,23 +206,26 @@ mod tests {
     fn every_placeholder() {
         let mut config = ExerciseConfig::new(ExerciseKind::Concept);
         update(&mut config, &patterns(), "my-exercise");
-        assert_eq!(config.files.solution, strings(&["prefix/my_exercise.foo"]));
-        assert_eq!(config.files.test, strings(&["my-exercise_test.foo"]));
+        let expected = ConceptExerciseFiles {
+            solution: strings(&["prefix/my_exercise.foo"]),
+            test: strings(&["my-exercise_test.foo"]),
+            exemplar: strings(&[".meta/myExercise.foo"]),
+            editor: strings(&["MyExercise.bar", "my_exercise.baz"]),
+            invalidator: strings(&["myExercise.qux"]),
+        };
         assert_eq!(
-            config.files.exemplar,
-            Some(strings(&[".meta/myExercise.foo"]))
+            config,
+            ExerciseConfig::Concept(ConceptExerciseConfig {
+                files: expected,
+                ..Default::default()
+            })
         );
-        assert_eq!(
-            config.files.editor,
-            strings(&["MyExercise.bar", "my_exercise.baz"])
-        );
-        assert_eq!(config.files.invalidator, strings(&["myExercise.qux"]));
 
         let mut config = ExerciseConfig::new(ExerciseKind::Practice);
         update(&mut config, &patterns(), "my-exercise");
-        assert_eq!(
-            config.files.example,
-            Some(strings(&[".meta/MyExercise.foo"]))
-        );
+        let ExerciseConfig::Practice(config) = config else {
+            panic!("expected a Practice Exercise config")
+        };
+        assert_eq!(config.files.example, strings(&[".meta/MyExercise.foo"]));
     }
 }
