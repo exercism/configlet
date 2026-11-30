@@ -70,11 +70,26 @@ pub fn run(args: &str) -> (String, i32) {
     run_with_input(args, "")
 }
 
+/// On Windows, configlet prints paths with `\` separators, and the expected
+/// output builds them with `/`. On Windows, this returns `s` with every `\`
+/// replaced by `/`, so that the tests can compare the two.
+pub fn with_slashes(s: &str) -> String {
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s.to_string()
+    }
+}
+
 /// Runs configlet, and checks its exit code and output.
 #[track_caller]
 pub fn check(expected_code: i32, args: &str, expected_output: &str) {
     let (output, code) = run(args);
-    assert_eq!(output, expected_output, "output of `configlet {args}`");
+    assert_eq!(
+        with_slashes(&output),
+        with_slashes(expected_output),
+        "output of `configlet {args}`"
+    );
     assert_eq!(code, expected_code, "exit code of `configlet {args}`");
 }
 
@@ -83,7 +98,7 @@ pub fn check(expected_code: i32, args: &str, expected_output: &str) {
 pub fn check_contains(expected_code: i32, args: &str, expected: &str) {
     let (output, code) = run(args);
     assert!(
-        output.contains(expected),
+        with_slashes(&output).contains(&with_slashes(expected)),
         "output of `configlet {args}`:\n{output}\nshould contain:\n{expected}"
     );
     assert_eq!(code, expected_code, "exit code of `configlet {args}`");
