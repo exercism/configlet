@@ -7,7 +7,7 @@ mod filepaths;
 pub mod metadata;
 mod tests;
 
-pub use filepaths::to_filepaths;
+pub use filepaths::{join_words, to_filepaths};
 
 use crate::cli::{SyncKind, SyncOptions, TestsMode, Verbosity};
 use crate::config::{ExerciseSlugs, FilePatterns, TrackConfig};
@@ -123,12 +123,12 @@ pub fn sync_impl(
         .into_iter()
         .filter_map(|e| Some((e.slug, e.problem_specifications_slug?)))
         .collect();
-    log::detailed(format!(
+    log::detailed!(
         "Found {} Concept Exercises and {} Practice Exercises in {}",
         slugs.concept.len(),
         slugs.practice.len(),
         track_config_path.display()
-    ));
+    );
 
     let prob_specs = match prob_specs {
         Some(dir) => dir,
@@ -145,7 +145,7 @@ pub fn sync_impl(
         prob_specs,
     };
 
-    log::normal("Checking exercises...");
+    log::normal!("Checking exercises...");
 
     let mut unsynced = BTreeSet::new();
     for &kind in &opts.scope {
@@ -173,7 +173,7 @@ pub fn sync(track_dir: &Path, opts: &SyncOptions) -> Result {
                 SyncKind::Metadata => "have unsynced metadata",
                 SyncKind::Tests => "are missing test cases",
             };
-            log::normal(format!("[warn] some exercises {explanation}"));
+            log::normal!("[warn] some exercises {explanation}");
         }
         return Err(Error::Failed);
     }
@@ -183,12 +183,10 @@ pub fn sync(track_dir: &Path, opts: &SyncOptions) -> Result {
         format!("The `{}` exercise", opts.exercise)
     };
     if opts.scope.len() == SyncKind::ALL.len() {
-        log::normal(format!(
-            "{wording} has up-to-date docs, filepaths, metadata, and tests!"
-        ));
+        log::normal!("{wording} has up-to-date docs, filepaths, metadata, and tests!");
     } else {
         for kind in &opts.scope {
-            log::normal(format!("{wording} has up-to-date {}!", kind.as_str()));
+            log::normal!("{wording} has up-to-date {}!", kind.as_str());
         }
     }
     Ok(())

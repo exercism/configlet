@@ -1,9 +1,9 @@
-//! Logging at different verbosity levels, and colored output.
+//! Printing at different verbosity levels, and colored output.
 
 use crate::cli::Verbosity;
 use std::io::IsTerminal;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 static VERBOSITY: AtomicU8 = AtomicU8::new(Verbosity::Normal as u8);
 
@@ -28,19 +28,25 @@ pub fn with_verbosity<T>(v: Verbosity, f: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Prints `msg` to stdout, unless the verbosity is quiet.
-pub fn normal(msg: impl AsRef<str>) {
-    if verbosity() != Verbosity::Quiet {
-        println!("{}", msg.as_ref());
-    }
+/// Prints a line to stdout, unless the verbosity is quiet.
+macro_rules! normal {
+    ($($arg:tt)*) => {
+        if $crate::log::verbosity() != $crate::cli::Verbosity::Quiet {
+            println!($($arg)*);
+        }
+    };
 }
 
-/// Prints `msg` to stdout if the verbosity is detailed.
-pub fn detailed(msg: impl AsRef<str>) {
-    if verbosity() == Verbosity::Detailed {
-        println!("{}", msg.as_ref());
-    }
+/// Prints a line to stdout if the verbosity is detailed.
+macro_rules! detailed {
+    ($($arg:tt)*) => {
+        if $crate::log::verbosity() == $crate::cli::Verbosity::Detailed {
+            println!($($arg)*);
+        }
+    };
 }
+
+pub(crate) use {detailed, normal};
 
 fn should_use_color(is_terminal: bool) -> bool {
     std::env::var_os("CI").is_some()
@@ -70,24 +76,4 @@ pub fn colored(s: &str, color: &str, use_color: bool) -> String {
 
 pub fn red_stderr(s: &str) -> String {
     colored(s, RED, *COLOR_STDERR)
-}
-
-/// Set to true when `warn` prints a warning.
-pub static PRINTED_WARNING: AtomicBool = AtomicBool::new(false);
-
-/// Prints a warning to stdout. If `extra` is not empty, it is printed on its
-/// own line without color.
-pub fn warn(msg: &str, extra: &str, double_final_newline: bool) {
-    if *COLOR_STDOUT {
-        println!("{}", colored(msg, YELLOW, true));
-    } else {
-        println!("Warning: {msg}");
-    }
-    if !extra.is_empty() {
-        println!("{extra}");
-    }
-    if double_final_newline {
-        println!();
-    }
-    PRINTED_WARNING.store(true, Ordering::Relaxed);
 }

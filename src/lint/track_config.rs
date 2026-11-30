@@ -557,53 +557,28 @@ fn status_msg(kind: &str, slug: &str, status: Status, problem: &str) -> String {
     format!("The {kind} {} {status_str}, but has {problem}", q(slug))
 }
 
-/// Checks the `prerequisites` and `concepts` (or `practices`) of each
-/// exercise, according to its status.
-fn check_status_arrays(
-    f: &mut FileLinter,
-    kind: &str,
-    exercises: &[(&str, Status, &[String], &[String])],
-) {
-    let is_concept = kind == "Concept Exercise";
-    let arrays = if is_concept { "concepts" } else { "practices" };
+/// Checks the `concepts` and `prerequisites` of each Concept Exercise,
+/// according to its status.
+fn check_concept_exercise_statuses(f: &mut FileLinter, exercises: &[ConceptExercise]) {
     let mut empty_prereqs = vec![];
-    for &(slug, status, concepts, prereqs) in exercises {
-        match status {
+    for e in exercises {
+        let msg = |problem| status_msg("Concept Exercise", &e.slug, e.status, problem);
+        match e.status {
             Status::Wip => (),
             Status::Deprecated => {
-                if !concepts.is_empty() {
-                    f.fail(&status_msg(
-                        kind,
-                        slug,
-                        status,
-                        &format!("a non-empty array of `{arrays}`"),
-                    ));
+                if !e.concepts.is_empty() {
+                    f.fail(&msg("a non-empty array of `concepts`"));
                 }
-                if !prereqs.is_empty() {
-                    f.fail(&status_msg(
-                        kind,
-                        slug,
-                        status,
-                        "a non-empty array of `prerequisites`",
-                    ));
-                }
-            }
-            _ if is_concept => {
-                if concepts.is_empty() {
-                    f.fail(&status_msg(
-                        kind,
-                        slug,
-                        status,
-                        &format!("an empty array of `{arrays}`"),
-                    ));
-                }
-                if prereqs.is_empty() {
-                    empty_prereqs.push(q(slug));
+                if !e.prerequisites.is_empty() {
+                    f.fail(&msg("a non-empty array of `prerequisites`"));
                 }
             }
             _ => {
-                if slug == "hello-world" && !prereqs.is_empty() {
-                    f.fail("The Practice Exercise `hello-world` must have an empty array of `prerequisites`");
+                if e.concepts.is_empty() {
+                    f.fail(&msg("an empty array of `concepts`"));
+                }
+                if e.prerequisites.is_empty() {
+                    empty_prereqs.push(q(&e.slug));
                 }
             }
         }
@@ -614,6 +589,31 @@ fn check_status_arrays(
              Exercise is allowed to have that",
             empty_prereqs.join(", ")
         ));
+    }
+}
+
+/// Checks the `practices` and `prerequisites` of each Practice Exercise,
+/// according to its status.
+fn check_practice_exercise_statuses(f: &mut FileLinter, exercises: &[PracticeExercise]) {
+    for e in exercises {
+        let msg = |problem| status_msg("Practice Exercise", &e.slug, e.status, problem);
+        match e.status {
+            Status::Wip => (),
+            Status::Deprecated => {
+                if !e.practices.is_empty() {
+                    f.fail(&msg("a non-empty array of `practices`"));
+                }
+                if !e.prerequisites.is_empty() {
+                    f.fail(&msg("a non-empty array of `prerequisites`"));
+                }
+            }
+            _ if e.slug == "hello-world" && !e.prerequisites.is_empty() => {
+                f.fail(
+                    "The Practice Exercise `hello-world` must have an empty array of `prerequisites`",
+                );
+            }
+            _ => (),
+        }
     }
 }
 
@@ -711,30 +711,8 @@ fn check_second_pass(f: &mut FileLinter, contents: &str) -> Result {
     let taught = check_exercise_concepts(f, concept, &concept_slugs);
     check_concept_exercise_prerequisites(f, concept, &concept_slugs, &taught);
     check_practice_exercise_prerequisites(f, practice, &concept_slugs, &taught);
-    let concept: Vec<_> = concept
-        .iter()
-        .map(|e| {
-            (
-                e.slug.as_str(),
-                e.status,
-                &e.concepts[..],
-                &e.prerequisites[..],
-            )
-        })
-        .collect();
-    check_status_arrays(f, "Concept Exercise", &concept);
-    let practice: Vec<_> = practice
-        .iter()
-        .map(|e| {
-            (
-                e.slug.as_str(),
-                e.status,
-                &e.practices[..],
-                &e.prerequisites[..],
-            )
-        })
-        .collect();
-    check_status_arrays(f, "Practice Exercise", &practice);
+    check_concept_exercise_statuses(f, concept);
+    check_practice_exercise_statuses(f, practice);
     check_slugs_and_foregone(f, &t);
     check_file_patterns_overlap(f, &t);
     Ok(())

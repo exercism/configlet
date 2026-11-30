@@ -6,31 +6,12 @@ use crate::error::{Error, Result};
 use crate::log;
 use crate::probspecs::ProbSpecsDir;
 use crate::sync::metadata::UpstreamMetadata;
-use crate::sync::{sync_impl, to_filepaths};
+use crate::sync::{join_words, sync_impl, to_filepaths};
 use crate::uuid::new_uuid;
 use std::path::{Path, PathBuf};
 
 fn fail<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Message(msg.into()))
-}
-
-fn kebab_to_title_case(slug: &str) -> String {
-    let mut result = String::with_capacity(slug.len());
-    let mut capitalize_next = true;
-    for c in slug.chars() {
-        if c == '-' {
-            result.push(' ');
-            capitalize_next = true;
-        } else {
-            result.push(if capitalize_next {
-                c.to_ascii_uppercase()
-            } else {
-                c
-            });
-            capitalize_next = false;
-        }
-    }
-    result
 }
 
 /// Returns the track config and its path.
@@ -59,7 +40,7 @@ fn create_document(kind: DocumentKind, slug: &str, exercise: &str, exercise_dir:
     let dir = exercise_dir.join(kind.dir());
     crate::fs::create_dir(&dir)?;
     let config_path = dir.join("config.json");
-    let title = kebab_to_title_case(slug);
+    let title = join_words(slug, " ", true);
     let new_uuid = new_uuid()?;
     let contents = match kind {
         DocumentKind::Approaches => {
@@ -209,7 +190,7 @@ fn create_concept_exercise(opts: &CreateOptions, track_dir: &Path) -> Result {
         ExerciseKind::Concept,
         prob_specs,
     )?;
-    log::normal(format!("Created concept exercise '{slug}'."));
+    log::normal!("Created concept exercise '{slug}'.");
     Ok(())
 }
 
@@ -263,7 +244,7 @@ fn create_practice_exercise(opts: &CreateOptions, track_dir: &Path) -> Result {
         ExerciseKind::Practice,
         prob_specs,
     )?;
-    log::normal(format!("Created practice exercise '{slug}'."));
+    log::normal!("Created practice exercise '{slug}'.");
     Ok(())
 }
 

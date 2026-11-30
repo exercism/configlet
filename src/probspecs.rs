@@ -113,7 +113,7 @@ fn name_of_remote(dir: &Path, host: &str, location: &str) -> Result<String> {
 fn validate(dir: &Path, offline: bool) -> Result {
     const MAIN: &str = "main";
     let d = dir.display();
-    log::detailed(format!("Using cached 'problem-specifications' dir: {d}"));
+    log::detailed!("Using cached 'problem-specifications' dir: {d}");
 
     // Check the root commit. A shallow clone is not supported.
     let root_commit = run_in(
@@ -157,7 +157,7 @@ fn validate(dir: &Path, offline: bool) -> Result {
     // Don't assume that the remote is named 'origin'.
     let remote = name_of_remote(dir, "github.com", "exercism/problem-specifications")?;
 
-    log::normal("Updating cached 'problem-specifications' data...");
+    log::normal!("Updating cached 'problem-specifications' data...");
     let fetch_msg = format!("failed to fetch '{MAIN}' in problem-specifications directory: '{d}'");
     if run_in(dir, &["fetch", "--quiet", &remote, MAIN], &fetch_msg).is_err() {
         let format = "commit %H%nAuthor:     %an <%ae>%nCommitDate: %cD%n%n    %s";

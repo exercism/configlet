@@ -7,22 +7,24 @@ use crate::config::{ExerciseConfig, FilePatterns};
 use crate::error::Result;
 use crate::log;
 
-fn kebab_to_camel_or_pascal(slug: &str, capitalize_first: bool) -> String {
-    let mut result = String::with_capacity(slug.len());
-    let mut capitalize_next = capitalize_first;
-    for c in slug.chars() {
-        if c == '-' {
-            capitalize_next = true;
-        } else {
-            result.push(if capitalize_next {
-                c.to_ascii_uppercase()
-            } else {
-                c
-            });
-            capitalize_next = false;
-        }
-    }
-    result
+/// Returns the words of the kebab-case `slug` joined by `separator`, each
+/// starting with an uppercase letter. If `capitalize_first` is false, the
+/// first word is left as it is.
+pub fn join_words(slug: &str, separator: &str, capitalize_first: bool) -> String {
+    let words: Vec<String> = slug
+        .split('-')
+        .enumerate()
+        .map(|(i, word)| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(c) if i > 0 || capitalize_first => {
+                    c.to_ascii_uppercase().to_string() + chars.as_str()
+                }
+                _ => word.to_string(),
+            }
+        })
+        .collect();
+    words.join(separator)
 }
 
 /// Returns `patterns` with the placeholders replaced by forms of `slug`.
@@ -32,8 +34,8 @@ pub fn to_filepaths(patterns: &[String], slug: &str) -> Vec<String> {
         .map(|p| {
             p.replace("%{snake_slug}", &slug.replace('-', "_"))
                 .replace("%{kebab_slug}", slug)
-                .replace("%{camel_slug}", &kebab_to_camel_or_pascal(slug, false))
-                .replace("%{pascal_slug}", &kebab_to_camel_or_pascal(slug, true))
+                .replace("%{camel_slug}", &join_words(slug, "", false))
+                .replace("%{pascal_slug}", &join_words(slug, "", true))
         })
         .collect()
 }
@@ -102,20 +104,18 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
         if path.is_file() {
             let mut config = ExerciseConfig::parse_file(kind, &path)?;
             if has_synced_filepaths(&mut config, patterns) {
-                log::detailed(format!("[skip] filepaths: up-to-date: {slug}"));
+                log::detailed!("[skip] filepaths: up-to-date: {slug}");
                 continue;
             }
-            log::normal(format!("[warn] filepaths: unsynced: {}{slug}", padding()));
+            log::normal!("[warn] filepaths: unsynced: {}{slug}", padding());
             synced = false;
             update(&mut config, patterns, slug);
             to_write.push((path, config));
         } else {
             if meta_dir.is_dir() {
-                log::normal(format!(
-                    "[warn] filepaths: missing .meta/config.json: {slug}"
-                ));
+                log::normal!("[warn] filepaths: missing .meta/config.json: {slug}");
             } else {
-                log::normal(format!("[warn] filepaths: missing .meta directory: {slug}"));
+                log::normal!("[warn] filepaths: missing .meta directory: {slug}");
             }
             synced = false;
             if ctx.opts.update {
@@ -131,10 +131,7 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
             crate::fs::write(path, config.to_pretty_json())?;
         }
         let s = if to_write.len() > 1 { "s" } else { "" };
-        log::normal(format!(
-            "Updated the filepaths for {} exercise{s}",
-            to_write.len()
-        ));
+        log::normal!("Updated the filepaths for {} exercise{s}", to_write.len());
         synced = true;
     }
     Ok(synced)

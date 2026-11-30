@@ -35,22 +35,19 @@ fn check(
 ) {
     let contents = source_contents(source, is_description);
     if contents.is_empty() {
-        log::normal(format!(
-            "[error] docs: empty source file: {}",
-            source.display()
-        ));
+        log::normal!("[error] docs: empty source file: {}", source.display());
         return;
     }
     if dest.is_file() {
         if crate::fs::has_contents(&dest, &contents) {
-            log::detailed(format!("[skip] docs: {name} up-to-date: {slug}"));
+            log::detailed!("[skip] docs: {name} up-to-date: {slug}");
             return;
         }
-        log::normal(format!("[warn] docs: {name} unsynced: {}{slug}", padding()));
+        log::normal!("[warn] docs: {name} unsynced: {}{slug}", padding());
     } else if dest.parent().is_some_and(Path::is_dir) {
-        log::normal(format!("[warn] docs: {name} missing: {slug}"));
+        log::normal!("[warn] docs: {name} missing: {slug}");
     } else {
-        log::normal(format!("[warn] docs: missing .docs directory: {slug}"));
+        log::normal!("[warn] docs: missing .docs directory: {slug}");
     }
     to_write.push((dest, contents));
 }
@@ -64,9 +61,9 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
     for slug in &ctx.slugs.practice {
         let source_dir = ctx.spec_dir(slug);
         if !source_dir.is_dir() {
-            log::detailed(format!(
+            log::detailed!(
                 "[skip] docs: exercise does not exist in problem-specifications: {slug}"
-            ));
+            );
             continue;
         }
         let docs_dir = ctx.practice_dir(slug).join(".docs");
@@ -92,9 +89,7 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
                 true,
             );
         } else {
-            log::normal(format!(
-                "[error] docs: missing upstream instructions or description file: {slug}"
-            ));
+            log::normal!("[error] docs: missing upstream instructions or description file: {slug}");
         }
         let source = source_dir.join("introduction.md");
         if source.is_file() {
@@ -113,9 +108,9 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
         crate::fs::write(path, contents)?;
     }
     let s = if to_write.len() > 1 { "s" } else { "" };
-    log::normal(format!(
+    log::normal!(
         "Updated the docs for {} Practice Exercise{s}",
         to_write.len()
-    ));
+    );
     Ok(true)
 }

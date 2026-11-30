@@ -56,37 +56,32 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
     for slug in &ctx.slugs.practice {
         let source_dir = ctx.spec_dir(slug);
         if !source_dir.is_dir() {
-            log::detailed(format!(
+            log::detailed!(
                 "[skip] metadata: exercise does not exist in problem-specifications: {slug}"
-            ));
+            );
             continue;
         }
         let toml_path = source_dir.join("metadata.toml");
         let meta_dir = ctx.practice_dir(slug).join(".meta");
         let config_path = meta_dir.join("config.json");
         if !toml_path.is_file() {
-            log::normal(format!(
-                "[error] metadata: {slug}: missing {}",
-                toml_path.display()
-            ));
+            log::normal!("[error] metadata: {slug}: missing {}", toml_path.display());
             continue;
         }
         let (metadata, mut config) = if config_path.is_file() {
             let metadata = UpstreamMetadata::read(&toml_path)?;
             let config = parse_file(&config_path)?;
             if metadata.is_applied_to(&config) {
-                log::detailed(format!("[skip] metadata: up-to-date: {slug}"));
+                log::detailed!("[skip] metadata: up-to-date: {slug}");
                 continue;
             }
-            log::normal(format!("[warn] metadata: unsynced: {}{slug}", padding()));
+            log::normal!("[warn] metadata: unsynced: {}{slug}", padding());
             (Some(metadata), config)
         } else {
             if meta_dir.is_dir() {
-                log::normal(format!(
-                    "[warn] metadata: missing .meta/config.json file: {slug}"
-                ));
+                log::normal!("[warn] metadata: missing .meta/config.json file: {slug}");
             } else {
-                log::normal(format!("[warn] metadata: missing .meta directory: {slug}"));
+                log::normal!("[warn] metadata: missing .meta directory: {slug}");
             }
             (None, PracticeExerciseConfig::default())
         };
@@ -107,7 +102,7 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
             crate::fs::write(&path, ExerciseConfig::Practice(config).to_pretty_json())?;
         }
         let s = if n > 1 { "s" } else { "" };
-        log::normal(format!("Updated the metadata for {n} Practice Exercise{s}"));
+        log::normal!("Updated the metadata for {n} Practice Exercise{s}");
         synced = true;
     }
     Ok(synced)

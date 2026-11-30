@@ -264,19 +264,19 @@ fn check(exercises: &[Exercise]) -> bool {
     let mut synced = true;
     for e in exercises {
         if e.test_cases.is_empty() {
-            log::detailed(format!("[skip] {}: does not have canonical data", e.slug));
+            log::detailed!("[skip] {}: does not have canonical data", e.slug);
         } else if e.missing.is_empty() {
-            log::detailed(format!("[skip] {}: tests are up to date", e.slug));
+            log::detailed!("[skip] {}: tests are up to date", e.slug);
         } else {
             synced = false;
-            log::normal(format!(
+            log::normal!(
                 "[warn] {}: missing {} {}",
                 e.slug,
                 e.missing.len(),
                 e.wording()
-            ));
+            );
             for case in e.test_cases.iter().filter(|c| e.missing.contains(&c.uuid)) {
-                log::normal(format!("       - {} ({})", case.description, case.uuid));
+                log::normal!("       - {} ({})", case.description, case.uuid);
             }
         }
     }
@@ -331,12 +331,12 @@ fn update_exercise(ctx: &Context, mut e: Exercise) -> Result<bool> {
     let wording = e.wording();
     match mode {
         TestsMode::Include => {
-            log::normal(format!("[info] {}: included {n} missing {wording}", e.slug))
+            log::normal!("[info] {}: included {n} missing {wording}", e.slug)
         }
         TestsMode::Exclude => {
-            log::normal(format!("[info] {}: excluded {n} missing {wording}", e.slug))
+            log::normal!("[info] {}: excluded {n} missing {wording}", e.slug)
         }
-        TestsMode::Choose => log::normal(format!("[warn] {}: missing {n} {wording}", e.slug)),
+        TestsMode::Choose => log::normal!("[warn] {}: missing {n} {wording}", e.slug),
     }
     for i in 0..e.test_cases.len() {
         let case = &e.test_cases[i];
@@ -386,9 +386,9 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
     let mut synced = true;
     for e in exercises {
         if e.test_cases.is_empty() {
-            log::detailed(format!("[skip] {} does not have canonical data", e.slug));
+            log::detailed!("[skip] {} does not have canonical data", e.slug);
         } else if e.missing.is_empty() {
-            log::detailed(format!("[skip] {} tests are up to date", e.slug));
+            log::detailed!("[skip] {} tests are up to date", e.slug);
         } else if !update_exercise(ctx, e)? {
             synced = false;
         }

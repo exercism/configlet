@@ -26,10 +26,8 @@ pub fn new_uuid() -> Result<String> {
 pub fn uuid(n: u64) -> Result {
     const MAX: u64 = 1000;
     if n > MAX {
-        log::normal(format!(
-            "The UUID output limit is {MAX}, but {n} UUIDs were requested."
-        ));
-        log::normal(format!("Outputting {MAX} UUIDs:"));
+        log::normal!("The UUID output limit is {MAX}, but {n} UUIDs were requested.");
+        log::normal!("Outputting {MAX} UUIDs:");
     }
     let output = (0..n.min(MAX))
         .map(|_| new_uuid().map(|u| u + "\n"))

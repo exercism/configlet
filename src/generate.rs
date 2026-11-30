@@ -243,12 +243,12 @@ pub fn generate(track_dir: &Path, opts: &UpdateOptions) -> Result {
         let path = template_path.with_extension("");
         let relative = path.strip_prefix(track_dir).unwrap_or(&path).display();
         if !path.is_file() {
-            log::normal(format!("Missing: {relative}"));
+            log::normal!("Missing: {relative}");
         } else if crate::fs::has_contents(&path, &generated) {
-            log::detailed(format!("Up-to-date: {relative}"));
+            log::detailed!("Up-to-date: {relative}");
             continue;
         } else {
-            log::normal(format!("Outdated: {relative}"));
+            log::normal!("Outdated: {relative}");
         }
         to_write.push((path, generated));
     }
@@ -259,7 +259,7 @@ pub fn generate(track_dir: &Path, opts: &UpdateOptions) -> Result {
         } else {
             format!("The `{}`", opts.exercise)
         };
-        log::normal(format!("{wording} introduction file is up-to-date!"));
+        log::normal!("{wording} introduction file is up-to-date!");
         return Ok(());
     }
     let s = if opts.exercise.is_empty() { "s" } else { "" };
@@ -268,11 +268,11 @@ pub fn generate(track_dir: &Path, opts: &UpdateOptions) -> Result {
         return Err(Error::Failed);
     }
     for (path, contents) in &to_write {
-        log::detailed(format!("Generating: {}", path.display()));
+        log::detailed!("Generating: {}", path.display());
         crate::fs::write(path, contents)?;
     }
     let s = if to_write.len() > 1 { "s" } else { "" };
-    log::normal(format!("Generated {} file{s}", to_write.len()));
+    log::normal!("Generated {} file{s}", to_write.len());
     Ok(())
 }
 

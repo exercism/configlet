@@ -7,7 +7,7 @@ mod track_config;
 
 use crate::config::ExerciseKind;
 use crate::error::{Error, Result};
-use crate::log::{self, COLOR_STDOUT, RED, YELLOW, colored};
+use crate::log::{COLOR_STDOUT, RED, YELLOW, colored};
 use checks::is_empty_or_whitespace;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -63,15 +63,22 @@ For more information on resolving the problems, please see the documentation:
     );
     if l.warned {
         println!();
-        log::warn(
+        print_warning(
             "Configlet produced at least one warning.
 These warnings might become errors in a future configlet release.
 For more information, please see the documentation:",
-            URL,
-            false,
         );
+        println!("{URL}");
     }
     Ok(())
+}
+
+fn print_warning(msg: &str) {
+    if *COLOR_STDOUT {
+        println!("{}", colored(msg, YELLOW, true));
+    } else {
+        println!("Warning: {msg}");
+    }
 }
 
 /// Prints each problem it finds in a track, and counts them.
@@ -102,8 +109,10 @@ impl Linter {
         false
     }
 
+    /// Prints a warning, followed by `extra` on its own line.
     fn warn(&mut self, msg: &str, extra: &str) {
-        log::warn(msg, extra, true);
+        print_warning(msg);
+        println!("{extra}\n");
         self.warned = true;
     }
 
