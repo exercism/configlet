@@ -20,7 +20,23 @@ pub fn cache_dir() -> String {
 }
 
 pub fn prob_specs_dir() -> String {
-    format!("{}/exercism/configlet/problem-specifications", cache_dir())
+    Path::new(&cache_dir())
+        .join("exercism")
+        .join("configlet")
+        .join("problem-specifications")
+        .display()
+        .to_string()
+}
+
+/// Returns a command that runs configlet with the cache directory `cache_dir`.
+/// configlet colors its output when `CI` is set, so the command removes it.
+pub fn configlet(cache_dir: impl AsRef<Path>) -> Command {
+    let mut command = Command::new(BINARY);
+    command
+        .env("XDG_CACHE_HOME", cache_dir.as_ref())
+        .env("LOCALAPPDATA", cache_dir.as_ref())
+        .env_remove("CI");
+    command
 }
 
 /// Tests that share a track repo or the problem-specifications repo take
@@ -34,9 +50,8 @@ pub fn lock() -> MutexGuard<'static, ()> {
 /// stdin. Returns its stdout and stderr (interleaved) and its exit code.
 pub fn run_with_input(args: &str, input: &str) -> (String, i32) {
     let (mut reader, writer) = std::io::pipe().unwrap();
-    let mut child = Command::new(BINARY)
+    let mut child = configlet(cache_dir())
         .args(args.split_whitespace())
-        .env("XDG_CACHE_HOME", cache_dir())
         .stdin(Stdio::piped())
         .stdout(writer.try_clone().unwrap())
         .stderr(writer)

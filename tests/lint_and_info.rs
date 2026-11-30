@@ -78,9 +78,8 @@ fn offline_without_cache() {
 
 /// Runs configlet with the cache directory `dir`.
 fn run_in_cache(args: &str, dir: &std::path::Path) -> (String, i32) {
-    let output = std::process::Command::new(BINARY)
+    let output = configlet(dir)
         .args(args.split_whitespace())
-        .env("XDG_CACHE_HOME", dir)
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
