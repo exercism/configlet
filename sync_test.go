@@ -187,8 +187,7 @@ func TestSync(t *testing.T) {
 -      ".meta/example.nim"
 -    ]
 +    "solution": [],
-+    "test": [],
-+    "example": []
++    "test": []
 +  "blurb": "Diffie-Hellman key exchange.",
 `
 		configPath := filepath.Join("exercises", "practice", "diffie-hellman", ".meta", "config.json")

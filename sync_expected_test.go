@@ -276,7 +276,9 @@ const allMetadataDiff = `--- exercises/practice/acronym/.meta/config.json
 --- exercises/practice/scale-generator/.meta/config.json
 +++ exercises/practice/scale-generator/.meta/config.json
 -  "blurb": "Generate musical scales, given a starting note and a set of intervals. ",
-+  "blurb": "Generate musical scales, given a starting note and a set of intervals.",
+-  }
++  },
++  "blurb": "Generate musical scales, given a starting note and a set of intervals."
 --- exercises/practice/twelve-days/.meta/config.json
 +++ exercises/practice/twelve-days/.meta/config.json
 -  "blurb": "Output the lyrics to 'The Twelve Days of Christmas'",

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/ui"
 )
@@ -81,29 +81,31 @@ func isActiveTrack(trackDir string) bool {
 	if err != nil {
 		return false
 	}
-	j, err := jsonv.Parse(string(data), "input")
-	return err == nil && j.Kind == jsonv.Object && j.Get("active").GetBool()
+	var track struct {
+		Active bool `json:"active"`
+	}
+	return jsonfile.Unmarshal(data, &track) == nil && track.Active
 }
 
 // everyConcept checks the file at name in each concept directory.
-func everyConcept(trackDir, name string, allowEmptyArray bool, check func(*jsonv.Node, string) bool) bool {
+func everyConcept(trackDir, name string, allowEmptyArray bool, check func(any, string) bool) bool {
 	ok := true
 	for _, dir := range paths.Subdirs(paths.Join(trackDir, "concepts")) {
 		path := paths.Join(dir, name)
-		if j := parseJSONFile(path, &ok, allowEmptyArray); j != nil && !check(j, path) {
+		if j, parsed := parseJSONFile(path, &ok, allowEmptyArray); parsed && !check(j, path) {
 			ok = false
 		}
 	}
 	return ok
 }
 
-func isValidLinksFile(data *jsonv.Node, path string) bool {
+func isValidLinksFile(data any, path string) bool {
 	return isArrayOf(data, jsonRoot, path, isValidLink, rule{optional: true, emptyOK: true})
 }
 
-func isValidLink(data *jsonv.Node, context, path string) bool {
+func isValidLink(data any, context, path string) bool {
 	if !isObject(data, context, path, rule{}) {
-		return fail("At least one element of the top-level array is not an object: "+data.String(), path, "")
+		return fail("At least one element of the top-level array is not an object: "+jsonfile.Compact(data), path, "")
 	}
 	return allTrue(
 		hasString(data, "url", path, rule{context: context, url: true}),
@@ -112,7 +114,7 @@ func isValidLink(data *jsonv.Node, context, path string) bool {
 	)
 }
 
-func isValidConceptConfig(data *jsonv.Node, path string) bool {
+func isValidConceptConfig(data any, path string) bool {
 	if !isObject(data, jsonRoot, path, rule{}) {
 		return false
 	}
@@ -127,14 +129,14 @@ func everyExerciseConfig(trackDir, kind string) bool {
 	ok := true
 	for _, dir := range paths.Subdirs(paths.Join(trackDir, "exercises", kind)) {
 		path := paths.Join(dir, ".meta", "config.json")
-		if j := parseJSONFile(path, &ok, false); j != nil && !isValidExerciseConfig(j, kind, path, dir) {
+		if j, parsed := parseJSONFile(path, &ok, false); parsed && !isValidExerciseConfig(j, kind, path, dir) {
 			ok = false
 		}
 	}
 	return ok
 }
 
-func isValidExerciseConfig(data *jsonv.Node, kind, path, dir string) bool {
+func isValidExerciseConfig(data any, kind, path, dir string) bool {
 	if !isObject(data, jsonRoot, path, rule{}) {
 		return false
 	}
@@ -162,12 +164,12 @@ func isValidExerciseConfig(data *jsonv.Node, kind, path, dir string) bool {
 	)
 }
 
-func hasValidFiles(data *jsonv.Node, path, dir, example string) bool {
+func hasValidFiles(data any, path, dir, example string) bool {
 	const k = "files"
 	if !hasObject(data, k, path, rule{}) {
 		return false
 	}
-	d, r := data.Get(k), rule{context: k}
+	d, r := get(data, k), rule{context: k}
 	opt := rule{context: k, optional: true}
 	return allTrue(
 		hasArrayOfFiles(d, "solution", path, dir, r),
@@ -178,13 +180,13 @@ func hasValidFiles(data *jsonv.Node, path, dir, example string) bool {
 	)
 }
 
-func hasValidRepresenter(data *jsonv.Node, path string) bool {
+func hasValidRepresenter(data any, path string) bool {
 	const k = "representer"
-	if !data.Has(k) {
+	if !hasKey(data, k) {
 		return true
 	}
 	return hasObject(data, k, path, rule{}) &&
-		hasInteger(data.Get(k), "version", path, rule{context: k, min: 1, max: 1000})
+		hasInteger(get(data, k), "version", path, rule{context: k, min: 1, max: 1000})
 }
 
 // everyApproachAndArticle checks the .approaches and .articles directories of
@@ -218,7 +220,7 @@ func isConfigMissingOrValid(exerciseDir, docKind string) bool {
 	dir := paths.Join(exerciseDir, docKind)
 	path := paths.Join(dir, "config.json")
 	if paths.FileExists(path) {
-		if j := parseJSONFile(path, &ok, false); j != nil && !isValidDocsConfig(j, path, docKind) {
+		if j, parsed := parseJSONFile(path, &ok, false); parsed && !isValidDocsConfig(j, path, docKind) {
 			ok = false
 		}
 		return ok
@@ -233,7 +235,7 @@ func isConfigMissingOrValid(exerciseDir, docKind string) bool {
 	return ok
 }
 
-func isValidDocsConfig(data *jsonv.Node, path, docKind string) bool {
+func isValidDocsConfig(data any, path, docKind string) bool {
 	if !isObject(data, jsonRoot, path, rule{}) {
 		return false
 	}
@@ -242,7 +244,7 @@ func isValidDocsConfig(data *jsonv.Node, path, docKind string) bool {
 	if docKind == ".approaches" {
 		intro = hasValidIntroduction(data, path)
 	}
-	check := func(d *jsonv.Node, context, path string) bool {
+	check := func(d any, context, path string) bool {
 		return isValidApproachOrArticle(d, context, path, docKind == ".approaches")
 	}
 	ok := allTrue(intro, hasArrayOf(data, k, path, check, rule{optional: true}))
@@ -250,11 +252,10 @@ func isValidDocsConfig(data *jsonv.Node, path, docKind string) bool {
 		return false
 	}
 	var slugs []string
-	if list := data.Get(k); list != nil && list.Kind == jsonv.Array {
-		for _, e := range list.Elems {
-			if s := e.Get("slug"); s != nil && s.Kind == jsonv.String {
-				slugs = append(slugs, s.Str)
-			}
+	list, _ := get(data, k).([]any)
+	for _, e := range list {
+		if s, isStr := get(e, "slug").(string); isStr {
+			slugs = append(slugs, s)
 		}
 	}
 	for _, sub := range paths.Subdirs(filepath.Dir(path)) {
@@ -278,11 +279,11 @@ func checkFile(path, msgMissing string) bool {
 	return true
 }
 
-func hasValidIntroduction(data *jsonv.Node, path string) bool {
+func hasValidIntroduction(data any, path string) bool {
 	const k = "introduction"
 	ok := false
 	if hasObject(data, k, path, rule{optional: true}) {
-		d := data.Get(k)
+		d := get(data, k)
 		if d == nil {
 			// Earlier configlet versions stopped here, so keep doing so.
 			ui.Error("key not found: " + k)
@@ -292,7 +293,7 @@ func hasValidIntroduction(data *jsonv.Node, path string) bool {
 			hasArrayOfStrings(d, "contributors", path, rule{context: k, optional: true}),
 		)
 	}
-	if data.Has(k) {
+	if hasKey(data, k) {
 		intro := paths.Join(filepath.Dir(path), "introduction.md")
 		if !checkFile(intro, "The config.json 'introduction' object is present, but there is no "+
 			"corresponding introduction file at the below location") {
@@ -302,7 +303,7 @@ func hasValidIntroduction(data *jsonv.Node, path string) bool {
 	return ok
 }
 
-func isValidApproachOrArticle(data *jsonv.Node, context, path string, checkTags bool) bool {
+func isValidApproachOrArticle(data any, context, path string, checkTags bool) bool {
 	if !isObject(data, context, path, rule{}) {
 		return false
 	}
@@ -318,7 +319,7 @@ func isValidApproachOrArticle(data *jsonv.Node, context, path string, checkTags 
 	if !ok {
 		return false
 	}
-	slug := data.Get("slug").Str
+	slug := get(data, "slug").(string)
 	docDir := filepath.Dir(path)
 	slugDir := paths.Join(docDir, slug)
 	start := fmt.Sprintf("A config.json '%s.slug' value is '%s', but there is no corresponding ", context, slug)

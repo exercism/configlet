@@ -2,12 +2,14 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 	"github.com/exercism/configlet/internal/ui"
 )
 
@@ -61,25 +63,47 @@ func (s *IndentStyle) UnmarshalText(b []byte) error {
 	return parseEnum(b, indentStyleNames, (*int)(s))
 }
 
+func (s Status) MarshalText() ([]byte, error)      { return []byte(s.String()), nil }
+func (s IndentStyle) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
+
+// StringSet is a list of strings that drops repeated values when decoded.
+type StringSet []string
+
+func (s *StringSet) UnmarshalJSON(b []byte) error {
+	var list []string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return err
+	}
+	*s = StringSet{}
+	for _, v := range list {
+		if !slices.Contains(*s, v) {
+			*s = append(*s, v)
+		}
+	}
+	return nil
+}
+
+// The order of the fields in these structs is the order that fmt writes.
+
 type ConceptExercise struct {
-	Slug          string          `json:"slug"`
-	Name          string          `json:"name"`
-	UUID          string          `json:"uuid"`
-	Concepts      jsonv.StringSet `json:"concepts"`
-	Prerequisites jsonv.StringSet `json:"prerequisites"`
-	Status        Status          `json:"status"`
+	Slug          string    `json:"slug"`
+	Name          string    `json:"name"`
+	UUID          string    `json:"uuid"`
+	Concepts      StringSet `json:"concepts"`
+	Prerequisites StringSet `json:"prerequisites"`
+	Status        Status    `json:"status,omitempty"`
 }
 
 type PracticeExercise struct {
-	Slug                      string           `json:"slug"`
-	Name                      string           `json:"name"`
-	ProblemSpecificationsSlug *string          `json:"problem_specifications_slug,camel"`
-	UUID                      string           `json:"uuid"`
-	Practices                 jsonv.StringSet  `json:"practices"`
-	Prerequisites             jsonv.StringSet  `json:"prerequisites"`
-	Difficulty                int              `json:"difficulty"`
-	Topics                    *jsonv.StringSet `json:"topics"`
-	Status                    Status           `json:"status"`
+	Slug                      string    `json:"slug"`
+	Name                      string    `json:"name"`
+	ProblemSpecificationsSlug *string   `json:"problem_specifications_slug,omitempty"`
+	UUID                      string    `json:"uuid"`
+	Practices                 StringSet `json:"practices"`
+	Prerequisites             StringSet `json:"prerequisites"`
+	Difficulty                int       `json:"difficulty"`
+	Status                    Status    `json:"status,omitempty"`
+	Topics                    StringSet `json:"topics,omitempty"`
 }
 
 // SpecSlug returns the slug of the exercise in problem-specifications.
@@ -90,102 +114,105 @@ func (e PracticeExercise) SpecSlug() string {
 	return e.Slug
 }
 
-func checkSlug(slug string) {
-	if !IsKebabCase(slug) {
-		ui.Fatal("Error: the track `config.json` file contains an exercise slug of " +
-			fmt.Sprintf("%q, which is not a kebab-case string", slug))
-	}
-}
-
-func (e *ConceptExercise) AfterDecode()  { checkSlug(e.Slug) }
-func (e *PracticeExercise) AfterDecode() { checkSlug(e.Slug) }
-
 type Exercises struct {
-	Concept  []ConceptExercise  `json:"concept"`
-	Practice []PracticeExercise `json:"practice"`
-	Foregone jsonv.StringSet    `json:"foregone"`
+	Concept  []ConceptExercise  `json:"concept,omitempty"`
+	Practice []PracticeExercise `json:"practice,omitempty"`
+	Foregone StringSet          `json:"foregone,omitempty"`
 }
 
 type FilePatterns struct {
-	Solution    []string `json:"solution"`
-	Test        []string `json:"test"`
-	Exemplar    []string `json:"exemplar"`
-	Example     []string `json:"example"`
-	Editor      []string `json:"editor"`
-	Invalidator []string `json:"invalidator"`
+	Solution    []string `json:"solution,omitempty"`
+	Test        []string `json:"test,omitempty"`
+	Example     []string `json:"example,omitempty"`
+	Exemplar    []string `json:"exemplar,omitempty"`
+	Editor      []string `json:"editor,omitempty"`
+	Invalidator []string `json:"invalidator,omitempty"`
 }
 
 type Tags struct {
-	All []string `json:"all"`
-	Any []string `json:"any"`
-	Not []string `json:"not"`
+	All []string `json:"all,omitempty"`
+	Any []string `json:"any,omitempty"`
+	Not []string `json:"not,omitempty"`
 }
 
-func (t *Tags) empty() bool { return t == nil || len(t.All)+len(t.Any)+len(t.Not) == 0 }
-
 type Concept struct {
-	Name string `json:"name"`
-	Slug string `json:"slug"`
 	UUID string `json:"uuid"`
-	Tags *Tags  `json:"tags"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+	Tags *Tags  `json:"tags,omitempty"`
 }
 
 type KeyFeature struct {
-	Icon    string `json:"icon"`
 	Title   string `json:"title"`
 	Content string `json:"content"`
+	Icon    string `json:"icon"`
 }
 
 type TrackConfig struct {
-	Language   string       `json:"language"`
-	Slug       string       `json:"slug"`
-	Active     bool         `json:"active"`
-	Blurb      string       `json:"blurb"`
-	Version    int          `json:"version"`
-	Exercises  Exercises    `json:"exercises"`
-	Files      FilePatterns `json:"files"`
-	Concepts   []Concept    `json:"concepts"`
-	TestRunner struct {
-		AverageRunTime int `json:"average_run_time,camel"`
-	} `json:"test_runner,camel"`
-	OnlineEditor struct {
-		IndentStyle         IndentStyle `json:"indent_style,camel"`
-		IndentSize          int         `json:"indent_size,camel"`
-		HighlightjsLanguage string      `json:"highlightjs_language,camel"`
-	} `json:"online_editor,camel"`
-	KeyFeatures []KeyFeature `json:"key_features,camel"`
-	Status      struct {
-		ConceptExercises bool `json:"concept_exercises,camel"`
-		TestRunner       bool `json:"test_runner,camel"`
+	Language string `json:"language,omitempty"`
+	Slug     string `json:"slug,omitempty"`
+	Active   bool   `json:"active"`
+	Status   struct {
+		ConceptExercises bool `json:"concept_exercises"`
+		TestRunner       bool `json:"test_runner"`
 		Representer      bool `json:"representer"`
 		Analyzer         bool `json:"analyzer"`
 	} `json:"status"`
-	Tags jsonv.StringSet `json:"tags"`
+	Blurb        string `json:"blurb,omitempty"`
+	Version      int    `json:"version"`
+	OnlineEditor struct {
+		IndentStyle         IndentStyle `json:"indent_style"`
+		IndentSize          int         `json:"indent_size"`
+		HighlightjsLanguage string      `json:"highlightjs_language,omitempty"`
+	} `json:"online_editor"`
+	TestRunner *struct {
+		AverageRunTime int `json:"average_run_time"`
+	} `json:"test_runner,omitempty"`
+	Files       FilePatterns `json:"files"`
+	Exercises   Exercises    `json:"exercises"`
+	Concepts    []Concept    `json:"concepts,omitempty"`
+	KeyFeatures []KeyFeature `json:"key_features,omitempty"`
+	Tags        StringSet    `json:"tags,omitempty"`
 }
 
-// ReadFile parses the JSON file at path into v. If the file can't be read or
-// parsed, it writes an error and exits.
-func ReadFile(path string, v any, kind string) {
+// checkSlugs exits if an exercise slug is not kebab-case.
+func (t *TrackConfig) checkSlugs() {
+	var slugs []string
+	for _, e := range t.Exercises.Concept {
+		slugs = append(slugs, e.Slug)
+	}
+	for _, e := range t.Exercises.Practice {
+		slugs = append(slugs, e.Slug)
+	}
+	for _, slug := range slugs {
+		if !IsKebabCase(slug) {
+			ui.Fatal("Error: the track `config.json` file contains an exercise slug of " +
+				fmt.Sprintf("%q, which is not a kebab-case string", slug))
+		}
+	}
+}
+
+// ReadFile parses the JSON file at path into v, and returns the file's
+// contents. If the file can't be read or parsed, it writes an error and exits.
+func ReadFile(path string, v any) []byte {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		ui.Fatal("Error: cannot open: " + path)
 	}
 	if len(data) == 0 {
-		return
+		return data
 	}
-	if err := jsonv.Decode(string(data), v, kind); err != nil {
-		var de *jsonv.DecodeError
-		if !errors.As(err, &de) {
-			ui.Error(err.Error())
-		}
-		ui.Fatal(fmt.Sprintf("JSON parsing error:\n%s%s", path, decodeErrorDetails(de, string(data))))
+	if err := jsonfile.Unmarshal(data, v); err != nil {
+		ui.Fatal(fmt.Sprintf("JSON parsing error:\n%s: %s", path, err))
 	}
+	return data
 }
 
 // ReadTrackConfig parses the track config.json file at path.
 func ReadTrackConfig(path string) TrackConfig {
 	var t TrackConfig
-	ReadFile(path, &t, "")
+	ReadFile(path, &t)
+	t.checkSlugs()
 	return t
 }
 
@@ -194,28 +221,11 @@ func ReadTrackConfig(path string) TrackConfig {
 // parsed, that is a bug in configlet.
 func ParseTrackConfig(data string) TrackConfig {
 	var t TrackConfig
-	if err := jsonv.Decode(data, &t, ""); err != nil {
-		var de *jsonv.DecodeError
-		if !errors.As(err, &de) {
-			ui.Error(err.Error())
-		}
-		ui.Error(fmt.Sprintf("JSON parsing error:\nconfig.json%s\n\n%s",
-			decodeErrorDetails(de, data), bugNotice))
+	if err := jsonfile.Unmarshal([]byte(data), &t); err != nil {
+		ui.Error(fmt.Sprintf("JSON parsing error:\nconfig.json: %s\n\n%s", err, bugNotice))
 	}
+	t.checkSlugs()
 	return t
-}
-
-// decodeErrorDetails returns "(line, col): message" for err.
-func decodeErrorDetails(err *jsonv.DecodeError, data string) string {
-	line, col := 1, 1
-	for i := 0; i < len(data) && i != err.Offset; i++ {
-		if data[i] == '\n' {
-			line++
-			col = 0
-		}
-		col++
-	}
-	return fmt.Sprintf("(%d, %d): %s", line, col, err.Msg)
 }
 
 const bugNotice = `--------------------------------------------------------------------------------

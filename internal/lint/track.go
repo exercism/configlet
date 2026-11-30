@@ -9,19 +9,18 @@ import (
 	"strings"
 
 	"github.com/exercism/configlet/internal/config"
-	"github.com/exercism/configlet/internal/jsonv"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/ui"
 )
 
 var statuses = []string{"beta", "deprecated", "wip", "active"}
 
-func hasValidStatus(data *jsonv.Node, path string) bool {
+func hasValidStatus(data any, path string) bool {
 	const k = "status"
 	if !hasObject(data, k, path, rule{}) {
 		return false
 	}
-	d, r := data.Get(k), rule{context: k}
+	d, r := get(data, k), rule{context: k}
 	return allTrue(
 		hasBoolean(d, "concept_exercises", path, r),
 		hasBoolean(d, "test_runner", path, r),
@@ -30,12 +29,12 @@ func hasValidStatus(data *jsonv.Node, path string) bool {
 	)
 }
 
-func hasValidOnlineEditor(data *jsonv.Node, path string) bool {
+func hasValidOnlineEditor(data any, path string) bool {
 	const k = "online_editor"
 	if !hasObject(data, k, path, rule{}) {
 		return false
 	}
-	d := data.Get(k)
+	d := get(data, k)
 	return allTrue(
 		hasString(d, "indent_style", path, rule{context: k, allowed: []string{"tab", "space"}}),
 		hasInteger(d, "indent_size", path, rule{context: k, min: 0, max: 8}),
@@ -43,9 +42,9 @@ func hasValidOnlineEditor(data *jsonv.Node, path string) bool {
 	)
 }
 
-func hasValidFilePatterns(data *jsonv.Node, path string) bool {
+func hasValidFilePatterns(data any, path string) bool {
 	const k = "files"
-	if !data.Has(k) {
+	if !hasKey(data, k) {
 		return true
 	}
 	if !hasObject(data, k, path, rule{optional: true}) {
@@ -54,25 +53,25 @@ func hasValidFilePatterns(data *jsonv.Node, path string) bool {
 	r := rule{context: k, uniqueValues: true, optional: true, filesPattern: true}
 	var checks []bool
 	for _, key := range []string{"solution", "test", "example", "exemplar", "editor", "invalidator"} {
-		checks = append(checks, hasArrayOfStrings(data.Get(k), key, path, r))
+		checks = append(checks, hasArrayOfStrings(get(data, k), key, path, r))
 	}
 	return allTrue(checks...)
 }
 
-func hasValidTestRunner(data *jsonv.Node, path string) bool {
+func hasValidTestRunner(data any, path string) bool {
 	const s, k = "status", "test_runner"
-	if !hasObject(data, s, path, rule{}) || !hasBoolean(data.Get(s), k, path, rule{context: s}) {
+	if !hasObject(data, s, path, rule{}) || !hasBoolean(get(data, s), k, path, rule{context: s}) {
 		return false
 	}
 	// Check the `test_runner` object only if `status.test_runner` is true.
-	if !data.Get(s).Get(k).GetBool() {
+	if run, _ := get(get(data, s), k).(bool); !run {
 		return true
 	}
 	return hasObject(data, k, path, rule{}) &&
-		hasInteger(data.Get(k), "average_run_time", path, rule{context: k, min: 1, max: 20})
+		hasInteger(get(data, k), "average_run_time", path, rule{context: k, min: 1, max: 20})
 }
 
-func isValidConceptExercise(data *jsonv.Node, context, path string) bool {
+func isValidConceptExercise(data any, context, path string) bool {
 	if !isObject(data, context, path, rule{}) {
 		return false
 	}
@@ -86,7 +85,7 @@ func isValidConceptExercise(data *jsonv.Node, context, path string) bool {
 	)
 }
 
-func isValidPracticeExercise(data *jsonv.Node, context, path string) bool {
+func isValidPracticeExercise(data any, context, path string) bool {
 	if !isObject(data, context, path, rule{}) {
 		return false
 	}
@@ -100,8 +99,8 @@ func isValidPracticeExercise(data *jsonv.Node, context, path string) bool {
 		hasArrayOfStrings(data, "prerequisites", path, rule{context: context, emptyOK: true, kebab: true, uniqueValues: true}),
 		hasString(data, "status", path, rule{context: context, optional: true, allowed: statuses}),
 	)
-	if ok && data.Get("slug").GetStr() == "hello-world" && data.Has("status") {
-		if status := data.Get("status").GetStr(); status != "active" {
+	if ok && get(data, "slug") == "hello-world" && hasKey(data, "status") {
+		if status, _ := get(data, "status").(string); status != "active" {
 			return fail(fmt.Sprintf("The hello-world Practice Exercise has a `status` of %s, but for that "+
 				"exercise, either the value must be `active` or the key/value pair must be omitted "+
 				"(which implies `active`)", q(status)), path, "")
@@ -110,12 +109,12 @@ func isValidPracticeExercise(data *jsonv.Node, context, path string) bool {
 	return ok
 }
 
-func hasValidExercises(data *jsonv.Node, path string) bool {
+func hasValidExercises(data any, path string) bool {
 	const k = "exercises"
 	if !hasObject(data, k, path, rule{}) {
 		return false
 	}
-	ex := data.Get(k)
+	ex := get(data, k)
 	return allTrue(
 		hasArrayOf(ex, "concept", path, isValidConceptExercise, rule{context: k, optional: true, emptyOK: true}),
 		hasArrayOf(ex, "practice", path, isValidPracticeExercise, rule{context: k, emptyOK: true}),
@@ -123,7 +122,7 @@ func hasValidExercises(data *jsonv.Node, path string) bool {
 	)
 }
 
-func isValidConcept(data *jsonv.Node, context, path string) bool {
+func isValidConcept(data any, context, path string) bool {
 	if !isObject(data, context, path, rule{}) {
 		return false
 	}
@@ -171,7 +170,7 @@ const (
 		"https://exercism.org/docs/building/tracks/config-json#h-tags"
 )
 
-func isValidKeyFeature(data *jsonv.Node, context, path string) bool {
+func isValidKeyFeature(data any, context, path string) bool {
 	if !isObject(data, context, path, rule{}) {
 		return false
 	}
@@ -196,7 +195,7 @@ var trackTags = []string{"paradigm/array", "paradigm/declarative", "paradigm/fun
 
 // satisfiesFirstPass checks the keys and types in the track config.json, so
 // that it can then be decoded into a TrackConfig.
-func satisfiesFirstPass(data *jsonv.Node, path string) bool {
+func satisfiesFirstPass(data any, path string) bool {
 	if !isObject(data, jsonRoot, path, rule{}) {
 		return false
 	}
@@ -533,14 +532,12 @@ func satisfiesSecondPass(data, path string) bool {
 }
 
 // slugsIn returns the non-empty string `slug` values of the objects in list.
-func slugsIn(list *jsonv.Node) map[string]bool {
+func slugsIn(list any) map[string]bool {
 	slugs := map[string]bool{}
-	if list == nil || list.Kind != jsonv.Array {
-		return slugs
-	}
-	for _, e := range list.Elems {
-		if s := e.Get("slug"); s != nil && s.Kind == jsonv.String && s.Str != "" {
-			slugs[s.Str] = true
+	elems, _ := list.([]any)
+	for _, e := range elems {
+		if s, _ := get(e, "slug").(string); s != "" {
+			slugs[s] = true
 		}
 	}
 	return slugs
@@ -567,9 +564,9 @@ func minus(a, b map[string]bool) []string {
 
 // checkDirsMatchConfig checks that each exercise and concept in the track
 // config has a directory, and each directory has an entry in the config.
-func checkDirsMatchConfig(trackDir string, data *jsonv.Node, ok *bool, path string) {
+func checkDirsMatchConfig(trackDir string, data any, ok *bool, path string) {
 	for _, kind := range []string{"concept", "practice"} {
-		slugs := slugsIn(data.Get("exercises").Get(kind))
+		slugs := slugsIn(get(get(data, "exercises"), kind))
 		dir := paths.Join(trackDir, "exercises", kind)
 		dirs := dirNames(dir)
 		for _, slug := range minus(dirs, slugs) {
@@ -583,7 +580,7 @@ func checkDirsMatchConfig(trackDir string, data *jsonv.Node, ok *bool, path stri
 		}
 	}
 
-	slugs := slugsIn(data.Get("concepts"))
+	slugs := slugsIn(get(data, "concepts"))
 	dir := paths.Join(trackDir, "concepts")
 	dirs := dirNames(dir)
 	for _, slug := range minus(dirs, slugs) {
@@ -599,8 +596,8 @@ func checkDirsMatchConfig(trackDir string, data *jsonv.Node, ok *bool, path stri
 func isTrackConfigValid(trackDir string) bool {
 	ok := true
 	path := paths.Join(trackDir, "config.json")
-	data := parseJSONFile(path, &ok, false)
-	if data != nil && !satisfiesFirstPass(data, path) {
+	data, parsed := parseJSONFile(path, &ok, false)
+	if parsed && !satisfiesFirstPass(data, path) {
 		ok = false
 	}
 	// Do the second pass only if every earlier check passed.
@@ -608,7 +605,7 @@ func isTrackConfigValid(trackDir string) bool {
 		contents, _ := os.ReadFile(path)
 		ok = satisfiesSecondPass(string(contents), path)
 	}
-	if data != nil {
+	if parsed {
 		checkDirsMatchConfig(trackDir, data, &ok, path)
 	}
 	return ok

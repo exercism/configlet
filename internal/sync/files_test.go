@@ -71,23 +71,19 @@ func TestSetMetadata(t *testing.T) {
 		name     string
 		before   config.ExerciseConfig
 		metadata Metadata
-		keys     []string
 	}{
 		{"updates blurb, source, and source_url",
 			config.ExerciseConfig{Kind: "practice", Authors: foo, Contributors: &foo, Files: files},
 			Metadata{Blurb: "This is a really good exercise.", Source: str("From a conversation with ee7."),
-				SourceURL: str("https://example.com")},
-			[]string{"blurb", "source", "source_url"}},
+				SourceURL: str("https://example.com")}},
 		{"removes a source_url that existed",
 			config.ExerciseConfig{Kind: "practice", Authors: foo, Contributors: &foo, Files: files,
 				Source: str("From a conversation with ee7."), SourceURL: str("https://example.com")},
-			Metadata{Blurb: "This is a really good exercise.", Source: str("From a conversation with ee7.")},
-			[]string{"blurb", "source"}},
+			Metadata{Blurb: "This is a really good exercise.", Source: str("From a conversation with ee7.")}},
 	} {
 		e := c.before
 		SetMetadata(&e, c.metadata)
 		want := c.before
-		want.KeyOrder = c.keys
 		want.Blurb, want.Source, want.SourceURL = c.metadata.Blurb, c.metadata.Source, c.metadata.SourceURL
 		if !reflect.DeepEqual(e, want) {
 			t.Errorf("%s: got %+v, want %+v", c.name, e, want)

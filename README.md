@@ -506,7 +506,7 @@ To run the same tests against another configlet binary, such as a release, set `
 The code lives in `internal/`, with one package per command and a few shared packages:
 
 - `cli` reads the command line.
-- `jsonv` parses JSON while keeping the order of keys, and decodes track files into Go structs.
+- `jsonfile` adds line numbers to `encoding/json` errors, and writes JSON with two-space indentation.
 - `config` holds the track and exercise config types, and writes them in the canonical format.
 - `ui` writes output and reads answers to prompts.
 

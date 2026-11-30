@@ -50,14 +50,14 @@ func configPaths(conf *cli.Conf, slugs sync.Slugs) []document {
 			if p := paths.Child(kindDir, slug, ".approaches", "config.json"); paths.FileExists(p) {
 				add(p, func() string {
 					var c config.ApproachesConfig
-					config.ReadFile(p, &c, "")
+					config.ReadFile(p, &c)
 					return c.Pretty()
 				})
 			}
 			if p := paths.Child(kindDir, slug, ".articles", "config.json"); paths.FileExists(p) {
 				add(p, func() string {
 					var c config.ArticlesConfig
-					config.ReadFile(p, &c, "")
+					config.ReadFile(p, &c)
 					return c.Pretty()
 				})
 			}

@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -8,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/exercism/configlet/internal/config"
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/ui"
 )
@@ -74,10 +75,23 @@ func (r rule) lenMsg(context string, n int) string {
 	return fmt.Sprintf("The %s array has length %d, but it must have length of exactly %d", q(context), n, r.exactLen)
 }
 
+// get returns data[key], or nil if data is not an object or lacks key.
+func get(data any, key string) any {
+	m, _ := data.(map[string]any)
+	return m[key]
+}
+
+// hasKey reports whether data is an object with key, even if its value is null.
+func hasKey(data any, key string) bool {
+	m, _ := data.(map[string]any)
+	_, ok := m[key]
+	return ok
+}
+
 // has reports whether data has key, and if it's missing and required, prints
 // a problem.
-func has(data *jsonv.Node, key, path string, r rule) bool {
-	if data.Has(key) {
+func has(data any, key, path string, r rule) bool {
+	if hasKey(data, key) {
 		return true
 	}
 	if !r.optional {
@@ -86,16 +100,16 @@ func has(data *jsonv.Node, key, path string, r rule) bool {
 	return false
 }
 
-func isObject(data *jsonv.Node, key, path string, r rule) bool {
-	if data.Kind == jsonv.Object {
+func isObject(data any, key, path string, r rule) bool {
+	if _, ok := data.(map[string]any); ok {
 		return true
 	}
 	return fail(fmt.Sprintf("The value of %s is not an object", format(r.context, key)), path, r.annotation)
 }
 
-func hasObject(data *jsonv.Node, key, path string, r rule) bool {
+func hasObject(data any, key, path string, r rule) bool {
 	if has(data, key, path, r) {
-		return isObject(data.Get(key), key, path, rule{annotation: r.annotation})
+		return isObject(get(data, key), key, path, rule{annotation: r.annotation})
 	}
 	return r.optional
 }
@@ -104,23 +118,23 @@ var seenUUIDs = map[string]bool{}
 
 var filesPlaceholders = []string{"snake_slug", "kebab_slug", "camel_slug", "pascal_slug"}
 
-func isString(data *jsonv.Node, key, path string, r rule) bool {
+func isString(data any, key, path string, r rule) bool {
 	ctx := format(r.context, key)
-	switch data.Kind {
-	case jsonv.String:
-	case jsonv.Null:
+	s, isStr := data.(string)
+	switch {
+	case isStr:
+	case data == nil:
 		if r.optional {
 			return true
 		}
 		return fail(fmt.Sprintf("The value of %s is `null`, but it must be a string", ctx), path, r.annotation)
 	default:
 		if r.inArray {
-			return fail(fmt.Sprintf("The %s array contains a non-string: %s", ctx, q(data.String())), path, r.annotation)
+			return fail(fmt.Sprintf("The %s array contains a non-string: %s", ctx, q(jsonfile.Compact(data))), path, r.annotation)
 		}
-		return fail(fmt.Sprintf("The value of %s is %s, but it must be a string", ctx, q(data.String())), path, r.annotation)
+		return fail(fmt.Sprintf("The value of %s is %s, but it must be a string", ctx, q(jsonfile.Compact(data))), path, r.annotation)
 	}
 
-	s := data.Str
 	ok := true
 	switch {
 	case len(r.allowed) > 0:
@@ -225,18 +239,19 @@ func validAnalyzerTag(s, key, path string, r rule) bool {
 	return ok
 }
 
-func hasString(data *jsonv.Node, key, path string, r rule) bool {
+func hasString(data any, key, path string, r rule) bool {
 	if has(data, key, path, r) {
-		return isString(data.Get(key), key, path, r)
+		return isString(get(data, key), key, path, r)
 	}
 	return r.optional
 }
 
 // isArrayOfStrings checks that data is an array of non-blank strings.
-func isArrayOfStrings(data *jsonv.Node, context, path string, r rule) bool {
-	switch data.Kind {
-	case jsonv.Array:
-	case jsonv.Null:
+func isArrayOfStrings(data any, context, path string, r rule) bool {
+	elems, isArray := data.([]any)
+	switch {
+	case isArray:
+	case data == nil:
 		if r.optional {
 			return true
 		}
@@ -244,7 +259,7 @@ func isArrayOfStrings(data *jsonv.Node, context, path string, r rule) bool {
 	default:
 		return fail(fmt.Sprintf("The value of %s is not an array", q(context)), path, r.annotation)
 	}
-	n := len(data.Elems)
+	n := len(elems)
 	if n == 0 {
 		if !r.optional && !r.emptyOK {
 			return fail(fmt.Sprintf("The %s array is empty", q(context)), path, r.annotation)
@@ -258,28 +273,28 @@ func isArrayOfStrings(data *jsonv.Node, context, path string, r rule) bool {
 	seen := map[string]bool{}
 	item := r
 	item.context, item.inArray, item.maxChars = "", true, 0
-	for _, e := range data.Elems {
+	for _, e := range elems {
 		if !isString(e, context, path, item) {
 			ok = false
-		} else if r.uniqueValues {
-			if seen[e.Str] {
-				ok = fail(fmt.Sprintf("The %s array contains duplicate %s values", q(context), q(e.Str)), path, r.annotation)
+		} else if s, _ := e.(string); r.uniqueValues {
+			if seen[s] {
+				ok = fail(fmt.Sprintf("The %s array contains duplicate %s values", q(context), q(s)), path, r.annotation)
 			}
-			seen[e.Str] = true
+			seen[s] = true
 		}
 	}
 	return ok
 }
 
-func hasArrayOfStrings(data *jsonv.Node, key, path string, r rule) bool {
+func hasArrayOfStrings(data any, key, path string, r rule) bool {
 	if has(data, key, path, r) {
-		return isArrayOfStrings(data.Get(key), joinKey(r.context, key), path, r)
+		return isArrayOfStrings(get(data, key), joinKey(r.context, key), path, r)
 	}
 	return r.optional
 }
 
 // hasArrayOfFiles checks that data[key] is an array of paths to files in dir.
-func hasArrayOfFiles(data *jsonv.Node, key, path, dir string, r rule) bool {
+func hasArrayOfFiles(data any, key, path, dir string, r rule) bool {
 	if !has(data, key, path, r) {
 		return r.optional
 	}
@@ -288,26 +303,28 @@ func hasArrayOfFiles(data *jsonv.Node, key, path, dir string, r rule) bool {
 	}
 	ok := true
 	seen := map[string]bool{}
-	for _, e := range data.Get(key).Elems {
-		file := paths.Join(dir, e.Str)
+	for _, e := range get(data, key).([]any) {
+		s := e.(string)
+		file := paths.Join(dir, s)
 		if !paths.FileExists(file) {
 			ok = fail(fmt.Sprintf("The %s array contains value %s but %s could not be found",
-				q(r.context), q(e.Str), q(file)), path, r.annotation)
-		} else if seen[e.Str] {
-			ok = fail(fmt.Sprintf("The %s array contains duplicate %s values", q(r.context), q(e.Str)), path, r.annotation)
+				q(r.context), q(s), q(file)), path, r.annotation)
+		} else if seen[s] {
+			ok = fail(fmt.Sprintf("The %s array contains duplicate %s values", q(r.context), q(s)), path, r.annotation)
 		}
-		seen[e.Str] = true
+		seen[s] = true
 	}
 	return ok
 }
 
-type itemCheck func(data *jsonv.Node, context, path string) bool
+type itemCheck func(data any, context, path string) bool
 
 // isArrayOf checks that data is an array, and calls check on each item.
-func isArrayOf(data *jsonv.Node, context, path string, check itemCheck, r rule) bool {
-	switch data.Kind {
-	case jsonv.Array:
-	case jsonv.Null:
+func isArrayOf(data any, context, path string, check itemCheck, r rule) bool {
+	elems, isArray := data.([]any)
+	switch {
+	case isArray:
+	case data == nil:
 		if r.optional {
 			return true
 		}
@@ -315,7 +332,7 @@ func isArrayOf(data *jsonv.Node, context, path string, check itemCheck, r rule) 
 	default:
 		return fail(fmt.Sprintf("The value of %s is not an array", q(context)), path, r.annotation)
 	}
-	n := len(data.Elems)
+	n := len(elems)
 	if n == 0 {
 		if !r.optional && !r.emptyOK {
 			return fail("Array is empty: "+q(context), path, r.annotation)
@@ -326,7 +343,7 @@ func isArrayOf(data *jsonv.Node, context, path string, check itemCheck, r rule) 
 		return fail(r.lenMsg(context, n), path, r.annotation)
 	}
 	ok := true
-	for _, e := range data.Elems {
+	for _, e := range elems {
 		if !check(e, context, path) {
 			ok = false
 		}
@@ -334,39 +351,42 @@ func isArrayOf(data *jsonv.Node, context, path string, check itemCheck, r rule) 
 	return ok
 }
 
-func hasArrayOf(data *jsonv.Node, key, path string, check itemCheck, r rule) bool {
+func hasArrayOf(data any, key, path string, check itemCheck, r rule) bool {
 	if has(data, key, path, r) {
-		return isArrayOf(data.Get(key), joinKey(r.context, key), path, check, r)
+		return isArrayOf(get(data, key), joinKey(r.context, key), path, check, r)
 	}
 	return r.optional
 }
 
-func hasBoolean(data *jsonv.Node, key, path string, r rule) bool {
+func hasBoolean(data any, key, path string, r rule) bool {
 	if !has(data, key, path, r) {
 		return r.optional
 	}
-	switch v := data.Get(key); v.Kind {
-	case jsonv.Bool:
+	switch v := get(data, key).(type) {
+	case bool:
 		return true
-	case jsonv.Null:
+	case nil:
 		if r.optional {
 			return true
 		}
 		return fail(fmt.Sprintf("The value of %s is `null`, but it must be a bool", format(r.context, key)), path, r.annotation)
 	default:
-		return fail(fmt.Sprintf("The value of %s is %s, but it must be a bool", format(r.context, key), q(v.String())), path, r.annotation)
+		return fail(fmt.Sprintf("The value of %s is %s, but it must be a bool", format(r.context, key), q(jsonfile.Compact(v))), path, r.annotation)
 	}
 }
 
-func hasInteger(data *jsonv.Node, key, path string, r rule) bool {
+func hasInteger(data any, key, path string, r rule) bool {
 	if !has(data, key, path, r) {
 		return r.optional
 	}
 	ctx := format(r.context, key)
-	switch v := data.Get(key); v.Kind {
-	case jsonv.Int:
-		if v.Int < int64(r.min) || v.Int > int64(r.max) {
-			msg := fmt.Sprintf("The value of %s is %d, but it must be ", ctx, v.Int)
+	v := get(data, key)
+	num, _ := v.(json.Number)
+	n, err := num.Int64()
+	switch {
+	case err == nil:
+		if n < int64(r.min) || n > int64(r.max) {
+			msg := fmt.Sprintf("The value of %s is %d, but it must be ", ctx, n)
 			if r.min == r.max {
 				msg += fmt.Sprint(r.min)
 			} else {
@@ -375,25 +395,25 @@ func hasInteger(data *jsonv.Node, key, path string, r rule) bool {
 			return fail(msg, path, r.annotation)
 		}
 		return true
-	case jsonv.Null:
+	case v == nil:
 		if r.optional {
 			return true
 		}
 		return fail(fmt.Sprintf("The value of %s is `null`, but it must be an integer", ctx), path, r.annotation)
 	default:
-		return fail(fmt.Sprintf("The value of %s is %s, but it must be an integer", ctx, q(v.String())), path, r.annotation)
+		return fail(fmt.Sprintf("The value of %s is %s, but it must be an integer", ctx, q(jsonfile.Compact(v))), path, r.annotation)
 	}
 }
 
-func hasValidAnalyzerTags(data *jsonv.Node, path string) bool {
+func hasValidAnalyzerTags(data any, path string) bool {
 	const k = "tags"
-	if !data.Has(k) {
+	if !hasKey(data, k) {
 		return true
 	}
 	if !hasObject(data, k, path, rule{}) {
 		return false
 	}
-	tags := data.Get(k)
+	tags := get(data, k)
 	r := rule{optional: true, uniqueValues: true, analyzerTag: true}
 	ok := allTrue(
 		hasArrayOfStrings(tags, "all", path, r),
@@ -403,8 +423,9 @@ func hasValidAnalyzerTags(data *jsonv.Node, path string) bool {
 	if ok {
 		n := 0
 		for _, key := range []string{"all", "any"} {
-			if tags.Has(key) {
-				n += tags.Get(key).Len()
+			if hasKey(tags, key) {
+				list, _ := get(tags, key).([]any)
+				n += len(list)
 			}
 		}
 		if n == 0 {
@@ -451,11 +472,11 @@ func subdirsContain(dir string, files ...string) bool {
 }
 
 // parseJSONFile parses the file at path. If that fails, it prints a problem,
-// sets *ok to false and returns nil.
-func parseJSONFile(path string, ok *bool, allowEmptyArray bool) *jsonv.Node {
+// sets *ok to false and returns false.
+func parseJSONFile(path string, ok *bool, allowEmptyArray bool) (any, bool) {
 	if !paths.FileExists(path) {
 		*ok = fail("Missing file", path, "")
-		return nil
+		return nil, false
 	}
 	data, _ := os.ReadFile(path)
 	if isBlank(string(data)) {
@@ -464,14 +485,14 @@ func parseJSONFile(path string, ok *bool, allowEmptyArray bool) *jsonv.Node {
 			msg += ", but must contain at least the empty array, `[]`"
 		}
 		*ok = fail(msg, path, "")
-		return nil
+		return nil, false
 	}
-	node, err := jsonv.Parse(string(data), path)
+	v, err := jsonfile.Parse(data)
 	if err != nil {
-		*ok = fail("JSON parsing error", err.Error(), "")
-		return nil
+		*ok = fail("JSON parsing error", path+": "+err.Error(), "")
+		return nil, false
 	}
-	return node
+	return v, true
 }
 
 // IsUUIDv4 reports whether s is a lowercase version 4 UUID.

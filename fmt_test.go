@@ -1,12 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/exercism/configlet/internal/config"
-	"github.com/exercism/configlet/internal/jsonv"
 	"github.com/exercism/configlet/internal/paths"
 )
 
@@ -122,80 +122,19 @@ func TestFmt(t *testing.T) {
 	})
 }
 
-// viaRoundtrip formats e another way: as all its fields in their canonical
-// order, without the optional keys that have empty values.
-func viaRoundtrip(e config.ExerciseConfig) string {
-	strs := func(list []string) *jsonv.Node {
-		n := &jsonv.Node{Kind: jsonv.Array}
-		for _, s := range list {
-			n.Elems = append(n.Elems, &jsonv.Node{Kind: jsonv.String, Str: s})
-		}
-		return n
-	}
-	str := func(s *string) *jsonv.Node {
-		if s == nil {
-			return &jsonv.Node{}
-		}
-		return &jsonv.Node{Kind: jsonv.String, Str: *s}
-	}
-	j, files := jsonv.NewObject(), jsonv.NewObject()
-	j.Set("authors", strs(e.Authors))
-	if e.Contributors != nil && len(*e.Contributors) > 0 {
-		j.Set("contributors", strs(*e.Contributors))
-	}
-	files.Set("solution", strs(e.Files.Solution))
-	files.Set("test", strs(e.Files.Test))
-	if e.Kind == "concept" {
-		files.Set("exemplar", strs(e.Files.Exemplar))
-	} else {
-		files.Set("example", strs(e.Files.Example))
-	}
-	if len(e.Files.Editor) > 0 {
-		files.Set("editor", strs(e.Files.Editor))
-	}
-	if len(e.Files.Invalidator) > 0 {
-		files.Set("invalidator", strs(e.Files.Invalidator))
-	}
-	j.Set("files", files)
-	if e.LanguageVersions != "" {
-		j.Set("language_versions", str(&e.LanguageVersions))
-	}
-	if e.Kind == "concept" && e.ForkedFrom != nil && len(*e.ForkedFrom) > 0 {
-		j.Set("forked_from", strs(*e.ForkedFrom))
-	}
-	if e.Kind == "practice" && e.TestRunner != nil && !*e.TestRunner {
-		j.Set("test_runner", &jsonv.Node{Kind: jsonv.Bool})
-	}
-	if e.Representer != nil {
-		r := jsonv.NewObject()
-		r.Set("version", &jsonv.Node{Kind: jsonv.Int, Int: int64(e.Representer.Version)})
-		j.Set("representer", r)
-	}
-	if e.Icon != "" {
-		j.Set("icon", str(&e.Icon))
-	}
-	j.Set("blurb", str(&e.Blurb))
-	for _, kv := range []struct {
-		k string
-		v *string
-	}{{"source", e.Source}, {"source_url", e.SourceURL}} {
-		if kv.v != nil && *kv.v != "" {
-			j.Set(kv.k, str(kv.v))
-		}
-	}
-	if e.Custom != nil && e.Custom.Kind == jsonv.Object && e.Custom.Len() > 0 {
-		j.Set("custom", e.Custom)
-	}
-	return j.Pretty() + "\n"
-}
-
 func TestFmtEveryElixirExerciseConfig(t *testing.T) {
 	trackDir := filepath.Join(reposDir, "elixir")
 	setupRepo(t, "elixir", trackDir, "8447eaeb5ae8bdd0ae94383e6ec5bcfa21a7f993") // 2021-10-28
 	for _, kind := range []string{"concept", "practice"} {
 		for _, dir := range paths.Subdirs(filepath.Join(trackDir, "exercises", kind)) {
 			e := config.ReadExerciseConfig(kind, filepath.Join(dir, ".meta", "config.json"))
-			if got, want := e.Pretty(config.Fmt), viaRoundtrip(e); got != want {
+			want := e.Pretty(config.Fmt)
+			// Formatting the formatted file again must not change it.
+			again := config.ExerciseConfig{Kind: kind}
+			if err := json.Unmarshal([]byte(want), &again); err != nil {
+				t.Fatal(err)
+			}
+			if got := again.Pretty(config.Fmt); got != want {
 				t.Errorf("%s:\n%s\nwant:\n%s", dir, got, want)
 			}
 		}

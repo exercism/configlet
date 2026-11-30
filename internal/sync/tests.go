@@ -12,7 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/exercism/configlet/internal/cli"
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/probspecs"
 	"github.com/exercism/configlet/internal/ui"
@@ -78,21 +78,24 @@ func practiceSlugs(trackDir string) []string {
 		ui.Fatal("Error: file does not exist:\n" + path)
 	}
 	data, _ := os.ReadFile(path)
-	track, err := jsonv.Parse(string(data), path)
-	if err != nil {
-		ui.Error(err.Error())
+	var track struct {
+		Exercises *struct {
+			Practice []struct {
+				Slug   string `json:"slug"`
+				Status string `json:"status"`
+			} `json:"practice"`
+		} `json:"exercises"`
 	}
-	if !track.Has("exercises") {
+	if err := jsonfile.Unmarshal(data, &track); err != nil {
+		ui.Error(path + ": " + err.Error())
+	}
+	if track.Exercises == nil {
 		ui.Fatal("Error: file does not have an `exercises` key:\n" + path)
 	}
 	var slugs []string
-	if practice := track.Get("exercises").Get("practice"); practice != nil {
-		for _, e := range practice.Elems {
-			slug, status := e.Get("slug"), e.Get("status")
-			if slug != nil && slug.Kind == jsonv.String &&
-				(status == nil || status.Kind != jsonv.String || status.Str != "deprecated") {
-				slugs = append(slugs, slug.Str)
-			}
+	for _, e := range track.Exercises.Practice {
+		if e.Slug != "" && e.Status != "deprecated" {
+			slugs = append(slugs, e.Slug)
 		}
 	}
 	slices.Sort(slugs)
@@ -149,8 +152,8 @@ func findExercises(conf *cli.Conf, probSpecsDir string, specSlug func(string) st
 		for _, tc := range probspecs.CanonicalTests(probSpecsDir, specSlug(p.Slug)) {
 			c := &testCase{TestCase: tc}
 			e.cases = append(e.cases, c)
-			byUUID[tc.UUID()] = c
-			switch uuid := tc.UUID(); {
+			byUUID[tc.UUID] = c
+			switch uuid := tc.UUID; {
 			case p.Included[uuid]:
 				e.included[uuid] = true
 			case p.Excluded[uuid]:
@@ -160,8 +163,8 @@ func findExercises(conf *cli.Conf, probSpecsDir string, specSlug func(string) st
 			}
 		}
 		for _, c := range e.cases {
-			if c.Has("reimplements") {
-				c.reimplements = byUUID[c.Reimplements()]
+			if c.Reimplements != "" {
+				c.reimplements = byUUID[c.Reimplements]
 			}
 		}
 		exercises = append(exercises, e)
@@ -190,8 +193,8 @@ func (s *syncer) tests(probSpecsDir string, specSlug func(string) string) {
 			s.markUnsynced(cli.Tests)
 			ui.LogNormal(fmt.Sprintf("[warn] %s: missing %d %s", e.slug, len(e.missing), testCases(len(e.missing))))
 			for _, c := range e.cases {
-				if e.missing[c.UUID()] {
-					ui.LogNormal(fmt.Sprintf("       - %s (%s)", c.Description(), c.UUID()))
+				if e.missing[c.UUID] {
+					ui.LogNormal(fmt.Sprintf("       - %s (%s)", c.Description, c.UUID))
 				}
 			}
 		default:
@@ -236,7 +239,7 @@ func (s *syncer) updateTests(e *exercise) {
 	}
 
 	for _, c := range e.cases {
-		uuid := c.UUID()
+		uuid := c.UUID
 		if !e.missing[uuid] {
 			continue
 		}
@@ -247,8 +250,8 @@ func (s *syncer) updateTests(e *exercise) {
 		case "replace":
 			e.included[uuid] = true
 			delete(e.missing, uuid)
-			delete(e.included, c.reimplements.UUID())
-			e.excluded[c.reimplements.UUID()] = true
+			delete(e.included, c.reimplements.UUID)
+			e.excluded[c.reimplements.UUID] = true
 		case "exclude":
 			e.excluded[uuid] = true
 			delete(e.missing, uuid)
@@ -314,16 +317,16 @@ func (e *exercise) toml(current *testsFile) string {
 	var b strings.Builder
 	b.WriteString(tomlHeader)
 	for _, c := range e.cases {
-		uuid := c.UUID()
+		uuid := c.UUID
 		if e.missing[uuid] {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s]\ndescription = \"%s\"\n", uuid, c.Description())
+		fmt.Fprintf(&b, "[%s]\ndescription = \"%s\"\n", uuid, c.Description)
 		if e.excluded[uuid] {
 			b.WriteString("include = false\n")
 		}
 		if c.reimplements != nil {
-			fmt.Fprintf(&b, "reimplements = \"%s\"\n", c.reimplements.UUID())
+			fmt.Fprintf(&b, "reimplements = \"%s\"\n", c.reimplements.UUID)
 		}
 		if current != nil {
 			for _, k := range current.keys[uuid] {
@@ -368,7 +371,7 @@ func tomlString(v any) string {
 	case int64:
 		return strconv.FormatInt(v, 10)
 	case float64:
-		return jsonv.FormatFloat(v)
+		return formatFloat(v)
 	case bool:
 		return strconv.FormatBool(v)
 	case time.Time:
@@ -397,4 +400,49 @@ func tomlString(v any) string {
 		return s
 	}
 	return "UNKNOWN"
+}
+
+// formatFloat writes f for TOML, with the shortest digits that read back as f. It uses
+// plain notation when the decimal point falls within 6 places before or 17
+// places after the first digit, and always includes a '.' or an exponent.
+// For example: 1.0, 0.000001, 1e-07, 1e+17.
+func formatFloat(f float64) string {
+	s := strconv.FormatFloat(f, 'e', -1, 64)
+	if strings.ContainsAny(s, "IN") { // +Inf, -Inf, NaN
+		switch s {
+		case "+Inf":
+			return "inf"
+		case "-Inf":
+			return "-inf"
+		}
+		return "nan"
+	}
+	sign := ""
+	if s[0] == '-' {
+		sign, s = "-", s[1:]
+	}
+	mantissa, expStr, _ := strings.Cut(s, "e")
+	digits := strings.Replace(mantissa, ".", "", 1)
+	exp, _ := strconv.Atoi(expStr)
+	if digits == "0" {
+		return sign + "0.0"
+	}
+	point := exp + 1 // The position of the decimal point after the first digit.
+	switch {
+	case point <= 0 && point >= -6:
+		return sign + "0." + strings.Repeat("0", -point) + digits
+	case point > 0 && point <= 17:
+		if point >= len(digits) {
+			return sign + digits + strings.Repeat("0", point-len(digits)) + ".0"
+		}
+		return sign + digits[:point] + "." + digits[point:]
+	}
+	e := strconv.Itoa(exp)
+	if exp >= 0 {
+		e = "+" + e
+	}
+	if len(digits) == 1 {
+		return sign + digits + "e" + e
+	}
+	return sign + digits[:1] + "." + digits[1:] + "e" + e
 }

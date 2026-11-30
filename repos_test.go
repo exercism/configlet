@@ -4,13 +4,14 @@ package main
 // problem-specifications repo.
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/exercism/configlet/internal/config"
-	"github.com/exercism/configlet/internal/jsonv"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/probspecs"
 	"github.com/exercism/configlet/internal/sync"
@@ -26,11 +27,9 @@ func TestReadExerciseConfig(t *testing.T) {
 		filepath.Join(trackDir, "exercises", "concept", "lasagna", ".meta", "config.json"))
 	want := config.ExerciseConfig{
 		Kind:         "concept",
-		KeyOrder:     []string{"blurb", "authors", "contributors", "files", "forked_from", "language_versions"},
 		Authors:      []string{"neenjaw"},
 		Contributors: list("angelikatyborska"),
 		Files: config.ExerciseFiles{
-			KeyOrder: []string{"solution", "test", "exemplar"},
 			Solution: []string{"lib/lasagna.ex"}, Test: []string{"test/lasagna_test.exs"},
 			Exemplar: []string{".meta/exemplar.ex"},
 		},
@@ -46,11 +45,9 @@ func TestReadExerciseConfig(t *testing.T) {
 		filepath.Join(trackDir, "exercises", "practice", "darts", ".meta", "config.json"))
 	want = config.ExerciseConfig{
 		Kind:         "practice",
-		KeyOrder:     []string{"authors", "contributors", "files", "blurb", "source"},
 		Authors:      []string{"jiegillet"},
 		Contributors: list("angelikatyborska"),
 		Files: config.ExerciseFiles{
-			KeyOrder: []string{"example", "solution", "test"},
 			Solution: []string{"lib/darts.ex"}, Test: []string{"test/darts_test.exs"},
 			Example: []string{".meta/example.ex"},
 		},
@@ -61,28 +58,23 @@ func TestReadExerciseConfig(t *testing.T) {
 		t.Errorf("darts: got %+v, want %+v", darts, want)
 	}
 
-	// When syncing, every Elixir exercise config is written as it is, apart
-	// from any `title` key.
+	// When syncing, every Elixir exercise config keeps its keys and values,
+	// apart from any `title` key.
 	for _, kind := range []string{"concept", "practice"} {
 		for _, dir := range paths.Subdirs(filepath.Join(trackDir, "exercises", kind)) {
 			path := filepath.Join(dir, ".meta", "config.json")
 			data, _ := os.ReadFile(path)
-			j, err := jsonv.Parse(string(data), path)
-			if err != nil {
+			var want, got map[string]any
+			if err := json.Unmarshal(data, &want); err != nil {
 				t.Fatal(err)
 			}
-			if j.Has("title") {
-				delete(j.Fields, "title")
-				for i, k := range j.Keys {
-					if k == "title" {
-						j.Keys = append(j.Keys[:i], j.Keys[i+1:]...)
-						break
-					}
-				}
-			}
+			delete(want, "title")
 			e := config.ReadExerciseConfig(kind, path)
-			if got, want := e.Pretty(config.Sync), j.Pretty()+"\n"; got != want {
-				t.Errorf("%s:\n%s\nwant:\n%s", path, got, want)
+			if err := json.Unmarshal([]byte(e.Pretty(config.Sync)), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s:\n%v\nwant:\n%v", path, got, want)
 			}
 		}
 	}
@@ -161,8 +153,10 @@ func TestCanonicalTests(t *testing.T) {
 			"acronym": `{"uuid":"1e22cceb-c5e4-4562-9afe-aef07ad1eaf4","description":"basic",` +
 				`"property":"abbreviate","input":{"phrase":"Portable Network Graphics"},"expected":"PNG"}`,
 		} {
-			if got := exercises[slug][0].String(); got != want {
-				t.Errorf("first %s test case: got %s, want %s", slug, got, want)
+			var got bytes.Buffer
+			json.Compact(&got, exercises[slug][0].JSON)
+			if got.String() != want {
+				t.Errorf("first %s test case: got %s, want %s", slug, got.String(), want)
 			}
 		}
 	}

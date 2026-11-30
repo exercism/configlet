@@ -98,20 +98,20 @@ func createDoc(conf *cli.Conf, docDir, slug string) {
 	if docDir == ".approaches" {
 		var c config.ApproachesConfig
 		if paths.FileExists(configPath) {
-			config.ReadFile(configPath, &c, "")
+			config.ReadFile(configPath, &c)
 		}
 		if !slices.ContainsFunc(c.Approaches, func(a config.Approach) bool { return a.Slug == slug }) {
-			c.Approaches = append(c.Approaches, config.Approach{UUID: uuid.New(), Slug: slug, Title: title})
+			c.Approaches = append(c.Approaches, config.Approach{UUID: uuid.New(), Slug: slug, Title: title, Authors: []string{}})
 			contents = c.Pretty()
 		}
 	} else {
 		kind, snippet = "article", "snippet.md"
 		var c config.ArticlesConfig
 		if paths.FileExists(configPath) {
-			config.ReadFile(configPath, &c, "")
+			config.ReadFile(configPath, &c)
 		}
 		if !slices.ContainsFunc(c.Articles, func(a config.Article) bool { return a.Slug == slug }) {
-			c.Articles = append(c.Articles, config.Article{UUID: uuid.New(), Slug: slug, Title: title})
+			c.Articles = append(c.Articles, config.Article{UUID: uuid.New(), Slug: slug, Title: title, Authors: []string{}})
 			contents = c.Pretty()
 		}
 	}
@@ -161,7 +161,8 @@ func createExercise(conf *cli.Conf, kind, slug string) {
 			ui.Fatal(fmt.Sprintf("There already is an exercise with `%s` as the slug in the problem specifications repo", slug))
 		}
 		track.Exercises.Concept = append(track.Exercises.Concept, config.ConceptExercise{
-			Slug: slug, Name: unicodeTitle(strings.ReplaceAll(slug, "-", " ")), UUID: uuid.New()})
+			Slug: slug, Name: unicodeTitle(strings.ReplaceAll(slug, "-", " ")), UUID: uuid.New(),
+			Concepts: config.StringSet{}, Prerequisites: config.StringSet{}})
 	} else {
 		name := slug
 		if p := paths.Join(probSpecsDir, "exercises", slug, "metadata.toml"); paths.FileExists(p) {
@@ -172,7 +173,8 @@ func createExercise(conf *cli.Conf, kind, slug string) {
 			difficulty = 1
 		}
 		track.Exercises.Practice = append(track.Exercises.Practice, config.PracticeExercise{
-			Slug: slug, Name: name, UUID: uuid.New(), Difficulty: difficulty})
+			Slug: slug, Name: name, UUID: uuid.New(), Difficulty: difficulty,
+			Practices: config.StringSet{}, Prerequisites: config.StringSet{}})
 	}
 	mustWrite(trackConfigPath, track.Pretty())
 

@@ -3,13 +3,15 @@
 package probspecs
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 	"github.com/exercism/configlet/internal/paths"
 	"github.com/exercism/configlet/internal/ui"
 )
@@ -190,12 +192,19 @@ func isIdentChar(c byte) bool {
 // TestCase is a test case in canonical-data.json. Its description is prefixed
 // with the descriptions of the groups that contain it, as in
 // "Top 3 scores -> Latest score".
-type TestCase struct{ *jsonv.Node }
+type TestCase struct {
+	UUID         string `json:"uuid"`
+	Description  string `json:"description"`
+	Reimplements string `json:"reimplements"`
+	// JSON holds the test case as it appears in canonical-data.json.
+	JSON json.RawMessage `json:"-"`
+}
 
-func (t TestCase) UUID() string        { return t.Get("uuid").GetStr() }
-func (t TestCase) Description() string { return t.Get("description").GetStr() }
-func (t TestCase) Reimplements() string {
-	return t.Get("reimplements").GetStr()
+// Pretty returns the test case as indented JSON.
+func (t TestCase) Pretty() string {
+	var b bytes.Buffer
+	json.Indent(&b, t.JSON, "", "  ")
+	return b.String()
 }
 
 // CanonicalTests returns every test case for the exercise slug, or nothing
@@ -209,34 +218,36 @@ func CanonicalTests(dir, slug string) []TestCase {
 	if err != nil {
 		ui.Error(err.Error())
 	}
-	s := string(data)
-	if slug == "grains" {
-		// Avoid integers that are too large for an int64.
-		s = strings.NewReplacer("92233720368547758", "92233720368547758.0",
-			"184467440737095516", "184467440737095516.0").Replace(s)
-	}
-	node, err := jsonv.Parse(s, path)
+	cases, err := flatten(data, "")
 	if err != nil {
-		ui.Error(err.Error())
-	}
-	return flatten(node, "")
-}
-
-func flatten(n *jsonv.Node, prefix string) []TestCase {
-	if n.Has("uuid") {
-		if d := n.Get("description"); d != nil && d.Kind == jsonv.String {
-			d.Str = prefix + d.Str
-		}
-		return []TestCase{{n}}
-	}
-	var cases []TestCase
-	if n.Has("cases") {
-		if n.Has("description") {
-			prefix += n.Get("description").GetStr() + " -> "
-		}
-		for _, c := range n.Get("cases").Elems {
-			cases = append(cases, flatten(c, prefix)...)
-		}
+		ui.Error(path + ": " + err.Error())
 	}
 	return cases
+}
+
+func flatten(data json.RawMessage, prefix string) ([]TestCase, error) {
+	var c struct {
+		TestCase
+		Cases []json.RawMessage `json:"cases"`
+	}
+	if err := jsonfile.Unmarshal(data, &c); err != nil {
+		return nil, err
+	}
+	if c.UUID != "" {
+		c.Description = prefix + c.Description
+		c.JSON = data
+		return []TestCase{c.TestCase}, nil
+	}
+	if c.Description != "" {
+		prefix += c.Description + " -> "
+	}
+	var cases []TestCase
+	for _, data := range c.Cases {
+		group, err := flatten(data, prefix)
+		if err != nil {
+			return nil, err
+		}
+		cases = append(cases, group...)
+	}
+	return cases, nil
 }

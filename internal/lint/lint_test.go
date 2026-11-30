@@ -1,13 +1,14 @@
 package lint
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/exercism/configlet/internal/jsonv"
+	"github.com/exercism/configlet/internal/jsonfile"
 )
 
 const validUUID = "01234567-9012-4567-9012-456789012345"
@@ -137,17 +138,17 @@ func TestCountLines(t *testing.T) {
 }
 
 func TestProblemSpecificationsSlug(t *testing.T) {
-	exercise := func(uuid, specSlug string) *jsonv.Node {
+	exercise := func(uuid, specSlug string) map[string]any {
 		data := `{"slug": "binary-chop", "name": "Binary Search", "uuid": "` + uuid +
 			`", "practices": [], "prerequisites": [], "difficulty": 3`
 		if specSlug != "" {
 			data += `, "problem_specifications_slug": "` + specSlug + `"`
 		}
-		n, err := jsonv.Parse(data+"}", "input")
+		n, err := jsonfile.Parse([]byte(data + "}"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return n
+		return n.(map[string]any)
 	}
 	// Each exercise needs its own UUID, because UUIDs must be unique on a track.
 	if !isValidPracticeExercise(exercise("11111111-1111-4111-8111-111111111111", "binary-search"), "practice", "config.json") {
@@ -160,7 +161,7 @@ func TestProblemSpecificationsSlug(t *testing.T) {
 		t.Error("a slug that is not kebab-case is accepted")
 	}
 	wrongType := exercise("44444444-4444-4444-8444-444444444444", "")
-	wrongType.Set("problem_specifications_slug", &jsonv.Node{Kind: jsonv.Int, Int: 42})
+	wrongType["problem_specifications_slug"] = json.Number("42")
 	if isValidPracticeExercise(wrongType, "practice", "config.json") {
 		t.Error("a slug of the wrong type is accepted")
 	}

@@ -1,12 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
-
-	"github.com/exercism/configlet/internal/jsonv"
 )
 
 func TestCreate(t *testing.T) {
@@ -146,16 +145,15 @@ func TestCreate(t *testing.T) {
 
 	t.Run("practice exercise with editor and invalidator files", func(t *testing.T) {
 		data, _ := os.ReadFile(trackConfig)
-		config, err := jsonv.Parse(string(data), trackConfig)
-		if err != nil {
+		var config map[string]any
+		if err := json.Unmarshal(data, &config); err != nil {
 			t.Fatal(err)
 		}
-		pattern := func(p string) *jsonv.Node {
-			return &jsonv.Node{Kind: jsonv.Array, Elems: []*jsonv.Node{{Kind: jsonv.String, Str: p}}}
-		}
-		config.Get("files").Set("editor", pattern("lib/%{snake_slug}_editor.ex"))
-		config.Get("files").Set("invalidator", pattern("lib/%{snake_slug}_invalidator.ex"))
-		os.WriteFile(trackConfig, []byte(config.Pretty()+"\n"), 0o644)
+		files := config["files"].(map[string]any)
+		files["editor"] = []string{"lib/%{snake_slug}_editor.ex"}
+		files["invalidator"] = []string{"lib/%{snake_slug}_invalidator.ex"}
+		data, _ = json.MarshalIndent(config, "", "  ")
+		os.WriteFile(trackConfig, append(data, '\n'), 0o644)
 
 		expect(t, 0, create+" --practice-exercise=foo", lines(updating, "Created practice exercise 'foo'."))
 		expectFile(t, filepath.Join(trackDir, "exercises", "practice", "foo", ".meta", "config.json"), `{

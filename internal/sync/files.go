@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -156,17 +155,9 @@ func metadataUpToDate(e *config.ExerciseConfig, m Metadata) bool {
 	return e.Blurb == m.Blurb && equalPtr(e.Source, m.Source) && equalPtr(e.SourceURL, m.SourceURL)
 }
 
-// SetMetadata copies the metadata into e, adding any new keys at the end.
+// SetMetadata copies the metadata into e.
 func SetMetadata(e *config.ExerciseConfig, m Metadata) {
 	e.Blurb, e.Source, e.SourceURL = m.Blurb, m.Source, m.SourceURL
-	for _, kv := range []struct {
-		key string
-		set bool
-	}{{"blurb", m.Blurb != ""}, {"source", m.Source != nil}, {"source_url", m.SourceURL != nil}} {
-		if kv.set && !slices.Contains(e.KeyOrder, kv.key) {
-			e.KeyOrder = append(e.KeyOrder, kv.key)
-		}
-	}
 }
 
 // metadata checks that each Practice Exercise's .meta/config.json has the
