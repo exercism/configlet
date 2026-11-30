@@ -1,84 +1,64 @@
 //! Checks of the track `config.json` file.
 
-use super::validators::*;
+use super::checks::Format::{FilesPattern, Kebab, OneOf, Uuid};
+use super::checks::{Allowed, Check, JSON_ROOT, q};
+use super::{FileLinter, Linter};
 use crate::config::{ConceptExercise, PracticeExercise, Status, TrackConfig};
-use crate::log::warn;
 use crate::path::join;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const STATUSES: Allowed = Allowed {
+const STATUS: Check = Check::optional().format(OneOf(Allowed {
     values: &["wip", "beta", "active", "deprecated"],
     description: r#"{"beta", "deprecated", "wip", "active"}"#,
-};
+}));
+const SLUG: Check = Check::required().max_len(255).format(Kebab);
+const NAME: Check = Check::required().max_len(255);
+const UUID: Check = Check::required().format(Uuid);
+const CONCEPTS: Check = Check::required().len(0, usize::MAX).format(Kebab).unique();
 
-fn has_valid_status(data: &Value, path: &str) -> bool {
-    if !has_object(data, "status", path, "", true) {
+fn has_valid_status(f: &mut FileLinter, data: &Value) -> bool {
+    if !f.has_object(data, "status", true) {
         return false;
     }
-    let d = data.get("status").unwrap();
-    [
+    let checks = [
         "concept_exercises",
         "test_runner",
         "representer",
         "analyzer",
     ]
-    .map(|key| has_boolean(d, key, path, "status", true))
-    .iter()
-    .all(|&ok| ok)
+    .map(|key| f.has_boolean(&data["status"], key, "status", true));
+    checks.iter().all(|&ok| ok)
 }
 
-fn has_valid_online_editor(data: &Value, path: &str) -> bool {
+fn has_valid_online_editor(f: &mut FileLinter, data: &Value) -> bool {
     const K: &str = "online_editor";
-    if !has_object(data, K, path, "", true) {
+    if !f.has_object(data, K, true) {
         return false;
     }
-    let d = data.get(K).unwrap();
-    let styles = Allowed {
+    let styles = OneOf(Allowed {
         values: &["space", "tab"],
         description: r#"{"tab", "space"}"#,
-    };
+    });
+    let editor = &data[K];
     let checks = [
-        has_string(
-            d,
-            "indent_style",
-            path,
-            K,
-            Check {
-                allowed: Some(styles),
-                ..Check::default()
-            },
-        ),
-        has_integer(d, "indent_size", path, K, true, (0, 8)),
-        has_string(
-            d,
-            "highlightjs_language",
-            path,
-            K,
-            Check {
-                required: false,
-                ..Check::default()
-            },
-        ),
+        f.has_string(editor, "indent_style", K, Check::required().format(styles)),
+        f.has_integer(editor, "indent_size", K, 0..=8),
+        f.has_string(editor, "highlightjs_language", K, Check::optional()),
     ];
     checks.iter().all(|&ok| ok)
 }
 
-fn has_valid_files(data: &Value, path: &str) -> bool {
-    const F: &str = "files";
-    if !data.get(F).is_some() {
+fn has_valid_files(f: &mut FileLinter, data: &Value) -> bool {
+    const K: &str = "files";
+    if data.get(K).is_none() {
         return true;
     }
-    if !has_object(data, F, path, "", false) {
+    if !f.has_object(data, K, false) {
         return false;
     }
-    let check = Check {
-        unique: true,
-        required: false,
-        files_pattern: true,
-        ..Check::default()
-    };
-    [
+    let check = Check::optional().unique().format(FilesPattern);
+    let checks = [
         "solution",
         "test",
         "example",
@@ -86,229 +66,107 @@ fn has_valid_files(data: &Value, path: &str) -> bool {
         "editor",
         "invalidator",
     ]
-    .map(|key| has_array_of_strings(data.get(F).unwrap(), key, path, F, check))
-    .iter()
-    .all(|&ok| ok)
+    .map(|key| f.has_strings(&data[K], key, K, check));
+    checks.iter().all(|&ok| ok)
 }
 
-fn has_valid_test_runner(data: &Value, path: &str) -> bool {
-    if !has_object(data, "status", path, "", true)
-        || !has_boolean(
-            data.get("status").unwrap(),
-            "test_runner",
-            path,
-            "status",
-            true,
-        )
+fn has_valid_test_runner(f: &mut FileLinter, data: &Value) -> bool {
+    if !f.has_object(data, "status", true)
+        || !f.has_boolean(&data["status"], "test_runner", "status", true)
     {
         return false;
     }
     // Check the `test_runner` object only if `status.test_runner` is `true`.
-    if !matches!(
-        data.get("status").and_then(|s| s.get("test_runner")),
-        Some(Value::Bool(true))
-    ) {
-        return true;
-    }
-    has_object(data, "test_runner", path, "", true)
-        && has_integer(
-            data.get("test_runner").unwrap(),
-            "average_run_time",
-            path,
-            "test_runner",
-            true,
-            (1, 20),
-        )
+    data["status"]["test_runner"] != Value::Bool(true)
+        || (f.has_object(data, "test_runner", true)
+            && f.has_integer(
+                &data["test_runner"],
+                "average_run_time",
+                "test_runner",
+                1..=20,
+            ))
 }
 
-fn slug_check() -> Check {
-    Check {
-        max_len: 255,
-        kebab: true,
-        ..Check::default()
-    }
-}
-
-fn concepts_check() -> Check {
-    Check {
-        len: (0, usize::MAX),
-        kebab: true,
-        unique: true,
-        ..Check::default()
-    }
-}
-
-fn status_check() -> Check {
-    Check {
-        required: false,
-        allowed: Some(STATUSES),
-        ..Check::default()
-    }
-}
-
-fn is_valid_concept_exercise(data: &Value, context: &str, path: &str) -> bool {
-    if !is_object(data, context, path, "", "") {
+fn is_valid_concept_exercise(f: &mut FileLinter, data: &Value, context: &str) -> bool {
+    if !f.is_object(data, context) {
         return false;
     }
     let checks = [
-        has_string(data, "slug", path, context, slug_check()),
-        has_string(
-            data,
-            "name",
-            path,
-            context,
-            Check {
-                max_len: 255,
-                ..Check::default()
-            },
-        ),
-        has_string(
-            data,
-            "uuid",
-            path,
-            context,
-            Check {
-                uuid: true,
-                ..Check::default()
-            },
-        ),
-        has_array_of_strings(data, "concepts", path, context, concepts_check()),
-        has_array_of_strings(data, "prerequisites", path, context, concepts_check()),
-        has_string(data, "status", path, context, status_check()),
+        f.has_string(data, "slug", context, SLUG),
+        f.has_string(data, "name", context, NAME),
+        f.has_string(data, "uuid", context, UUID),
+        f.has_strings(data, "concepts", context, CONCEPTS),
+        f.has_strings(data, "prerequisites", context, CONCEPTS),
+        f.has_string(data, "status", context, STATUS),
     ];
     checks.iter().all(|&ok| ok)
 }
 
-pub fn is_valid_practice_exercise(data: &Value, context: &str, path: &str) -> bool {
-    if !is_object(data, context, path, "", "") {
+pub fn is_valid_practice_exercise(f: &mut FileLinter, data: &Value, context: &str) -> bool {
+    if !f.is_object(data, context) {
         return false;
     }
+    let spec_slug = Check::optional().max_len(255).format(Kebab);
     let checks = [
-        has_string(data, "slug", path, context, slug_check()),
-        has_string(
-            data,
-            "name",
-            path,
-            context,
-            Check {
-                max_len: 255,
-                ..Check::default()
-            },
-        ),
-        has_string(
-            data,
-            "problem_specifications_slug",
-            path,
-            context,
-            Check {
-                required: false,
-                ..slug_check()
-            },
-        ),
-        has_string(
-            data,
-            "uuid",
-            path,
-            context,
-            Check {
-                uuid: true,
-                ..Check::default()
-            },
-        ),
-        has_integer(data, "difficulty", path, context, true, (1, 10)),
-        has_array_of_strings(data, "practices", path, context, concepts_check()),
-        has_array_of_strings(data, "prerequisites", path, context, concepts_check()),
-        has_string(data, "status", path, context, status_check()),
+        f.has_string(data, "slug", context, SLUG),
+        f.has_string(data, "name", context, NAME),
+        f.has_string(data, "problem_specifications_slug", context, spec_slug),
+        f.has_string(data, "uuid", context, UUID),
+        f.has_integer(data, "difficulty", context, 1..=10),
+        f.has_strings(data, "practices", context, CONCEPTS),
+        f.has_strings(data, "prerequisites", context, CONCEPTS),
+        f.has_string(data, "status", context, STATUS),
     ];
     if !checks.iter().all(|&ok| ok) {
         return false;
     }
-    if let (Some(Value::String(slug)), Some(status)) = (data.get("slug"), data.get("status"))
-        && slug == "hello-world"
-        && status.as_str() != Some("active")
-    {
-        let msg = format!(
+    match data.get("status") {
+        Some(status) if data["slug"] == "hello-world" && status != "active" => f.fail(&format!(
             "The hello-world Practice Exercise has a `status` of {}, but for that exercise, either the value \
              must be `active` or the key/value pair must be omitted (which implies `active`)",
             q(status.as_str().unwrap_or_default())
-        );
-        print_error(&msg, path, "");
-        return false;
+        )),
+        _ => true,
     }
-    true
 }
 
-fn has_valid_exercises(data: &Value, path: &str) -> bool {
+fn has_valid_exercises(f: &mut FileLinter, data: &Value) -> bool {
     const K: &str = "exercises";
-    if !has_object(data, K, path, "", true) {
+    if !f.has_object(data, K, true) {
         return false;
     }
-    let exercises = data.get(K).unwrap();
-    let any_len = (0, usize::MAX);
+    let exercises = &data[K];
+    let any_len = Check::required().len(0, usize::MAX);
+    let foregone = Check::optional().format(Kebab).unique();
     let checks = [
-        has_array_of(
+        f.has_array(
             exercises,
             "concept",
-            path,
-            is_valid_concept_exercise,
             K,
-            false,
-            any_len,
-            "",
+            Check::optional().len(0, usize::MAX),
+            is_valid_concept_exercise,
         ),
-        has_array_of(
+        f.has_array(
             exercises,
             "practice",
-            path,
-            is_valid_practice_exercise,
             K,
-            true,
             any_len,
-            "",
+            is_valid_practice_exercise,
         ),
-        has_array_of_strings(
-            exercises,
-            "foregone",
-            path,
-            K,
-            Check {
-                required: false,
-                kebab: true,
-                unique: true,
-                ..Check::default()
-            },
-        ),
+        f.has_strings(exercises, "foregone", K, foregone),
     ];
     checks.iter().all(|&ok| ok)
 }
 
-fn is_valid_concept(data: &Value, context: &str, path: &str) -> bool {
-    if !is_object(data, context, path, "", "") {
+fn is_valid_concept(f: &mut FileLinter, data: &Value, context: &str) -> bool {
+    if !f.is_object(data, context) {
         return false;
     }
     let checks = [
-        has_string(
-            data,
-            "uuid",
-            path,
-            context,
-            Check {
-                uuid: true,
-                ..Check::default()
-            },
-        ),
-        has_string(data, "slug", path, context, slug_check()),
-        has_string(
-            data,
-            "name",
-            path,
-            context,
-            Check {
-                max_len: 255,
-                ..Check::default()
-            },
-        ),
-        has_valid_analyzer_tags(data, path),
+        f.has_string(data, "uuid", context, UUID),
+        f.has_string(data, "slug", context, SLUG),
+        f.has_string(data, "name", context, NAME),
+        f.has_valid_analyzer_tags(data),
     ];
     checks.iter().all(|&ok| ok)
 }
@@ -347,7 +205,7 @@ const KEY_FEATURE_ICONS: &[&str] = &[
     "widely-used",
 ];
 
-fn is_valid_key_feature(data: &Value, context: &str, path: &str) -> bool {
+fn is_valid_key_feature(f: &mut FileLinter, data: &Value, context: &str) -> bool {
     const ICON: &str = "\
 A key feature's `icon` is shown for the feature when presented on the website.
 The icon must be chosen from our list of supported icons:
@@ -369,46 +227,31 @@ Its length must be <= 100 and Markdown is not supported.
 
 For more information on key features see:
 https://exercism.org/docs/building/tracks/config-json#h-key-features";
-    if !is_object(data, context, path, "", "") {
+    if !f.is_object(data, context) {
         return false;
     }
-    let icons = Allowed {
+    let icons = OneOf(Allowed {
         values: KEY_FEATURE_ICONS,
         description: "",
-    };
+    });
     let checks = [
-        has_string(
+        f.has_string(
             data,
             "icon",
-            path,
             context,
-            Check {
-                allowed: Some(icons),
-                annotation: ICON,
-                ..Check::default()
-            },
+            Check::required().format(icons).annotation(ICON),
         ),
-        has_string(
+        f.has_string(
             data,
             "title",
-            path,
             context,
-            Check {
-                max_len: 25,
-                annotation: TITLE,
-                ..Check::default()
-            },
+            Check::required().max_len(25).annotation(TITLE),
         ),
-        has_string(
+        f.has_string(
             data,
             "content",
-            path,
             context,
-            Check {
-                max_len: 100,
-                annotation: CONTENT,
-                ..Check::default()
-            },
+            Check::required().max_len(100).annotation(CONTENT),
         ),
     ];
     checks.iter().all(|&ok| ok)
@@ -459,7 +302,7 @@ const TAGS: &[&str] = &[
 
 /// Returns true if `data` passes the first round of checks for a track
 /// `config.json` file, which checks the types of the values.
-fn satisfies_first_pass(data: &Value, path: &str) -> bool {
+fn satisfies_first_pass(f: &mut FileLinter, data: &Value) -> bool {
     const KEY_FEATURES: &str = "\
 The key features succinctly describe the most important features
 of the language to promote the language to potential students.
@@ -473,73 +316,41 @@ Tags must be chosen from our list of supported tags.
 Tags should be selected based on the general usage of their language.
 For more information on tags and the list of supported tags see:
 https://exercism.org/docs/building/tracks/config-json#h-tags";
-    if !is_object(data, JSON_ROOT, path, "", "") {
+    if !f.is_object(data, JSON_ROOT) {
         return false;
     }
-    let tags = Allowed {
+    let tags = OneOf(Allowed {
         values: TAGS,
         description: "",
-    };
+    });
+    let key_features = Check::optional().len(6, 6).annotation(KEY_FEATURES);
     let checks = [
-        has_string(
-            data,
-            "language",
-            path,
-            "",
-            Check {
-                max_len: 255,
-                ..Check::default()
-            },
-        ),
-        has_string(data, "slug", path, "", slug_check()),
-        has_boolean(data, "active", path, "", true),
-        has_string(
-            data,
-            "blurb",
-            path,
-            "",
-            Check {
-                max_len: 400,
-                ..Check::default()
-            },
-        ),
-        has_integer(data, "version", path, "", true, (3, 3)),
-        has_valid_status(data, path),
-        has_valid_online_editor(data, path),
-        has_valid_files(data, path),
-        has_valid_test_runner(data, path),
-        has_valid_exercises(data, path),
-        has_array_of(
+        f.has_string(data, "language", "", Check::required().max_len(255)),
+        f.has_string(data, "slug", "", SLUG),
+        f.has_boolean(data, "active", "", true),
+        f.has_string(data, "blurb", "", Check::required().max_len(400)),
+        f.has_integer(data, "version", "", 3..=3),
+        has_valid_status(f, data),
+        has_valid_online_editor(f, data),
+        has_valid_files(f, data),
+        has_valid_test_runner(f, data),
+        has_valid_exercises(f, data),
+        f.has_array(
             data,
             "concepts",
-            path,
+            "",
+            Check::optional().len(0, usize::MAX),
             is_valid_concept,
-            "",
-            false,
-            (0, usize::MAX),
-            "",
         ),
-        has_array_of(
-            data,
-            "key_features",
-            path,
-            is_valid_key_feature,
-            "",
-            false,
-            (6, 6),
-            KEY_FEATURES,
-        ),
-        has_array_of_strings(
+        f.has_array(data, "key_features", "", key_features, is_valid_key_feature),
+        f.has_strings(
             data,
             "tags",
-            path,
             "",
-            Check {
-                allowed: Some(tags),
-                unique: true,
-                annotation: TAGS_ANNOTATION,
-                ..Check::default()
-            },
+            Check::required()
+                .format(tags)
+                .unique()
+                .annotation(TAGS_ANNOTATION),
         ),
     ];
     checks.iter().all(|&ok| ok)
@@ -552,7 +363,11 @@ fn add_unique(set: &mut Vec<String>, item: &str) {
     }
 }
 
-fn check_practices(exercises: &[PracticeExercise], concept_slugs: &HashSet<&str>, path: &str) {
+fn check_practices(
+    f: &mut FileLinter,
+    exercises: &[PracticeExercise],
+    concept_slugs: &HashSet<&str>,
+) {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut not_in_concepts = vec![];
     for e in exercises {
@@ -567,9 +382,9 @@ fn check_practices(exercises: &[PracticeExercise], concept_slugs: &HashSet<&str>
         let msg = format!(
             "The following concepts exist in the `practices` array of a Practice Exercise in {}, \
              but do not exist in the top-level `concepts` array",
-            q(path)
+            q(f.path)
         );
-        warn(&msg, &not_in_concepts.join("\n"), true);
+        f.warn(&msg, &not_in_concepts.join("\n"));
     }
     for (c, count) in counts {
         if count > 10 {
@@ -578,7 +393,8 @@ fn check_practices(exercises: &[PracticeExercise], concept_slugs: &HashSet<&str>
                  Exercises, but can only appear at most 10 times",
                 q(c)
             );
-            warn(&format!("{msg}:"), path, true);
+            let path = f.path;
+            f.warn(&format!("{msg}:"), path);
         }
     }
 }
@@ -586,10 +402,9 @@ fn check_practices(exercises: &[PracticeExercise], concept_slugs: &HashSet<&str>
 /// Checks the `concepts` of each user-facing Concept Exercise. Returns the
 /// concepts taught by those exercises.
 fn check_exercise_concepts<'a>(
+    f: &mut FileLinter,
     exercises: &'a [ConceptExercise],
     concept_slugs: &HashSet<&str>,
-    ok: &mut bool,
-    path: &str,
 ) -> HashSet<&'a str> {
     let mut taught = HashSet::new();
     for e in exercises.iter().filter(|e| e.status.is_visible()) {
@@ -601,8 +416,7 @@ fn check_exercise_concepts<'a>(
                     q(&e.slug),
                     q(c)
                 );
-                print_error(&msg, path, "");
-                *ok = false;
+                f.fail(&msg);
             }
             if !concept_slugs.contains(c.as_str()) {
                 let msg = format!(
@@ -611,8 +425,7 @@ fn check_exercise_concepts<'a>(
                     q(&e.slug),
                     q(c)
                 );
-                print_error(&msg, path, "");
-                *ok = false;
+                f.fail(&msg);
             }
         }
     }
@@ -622,11 +435,11 @@ fn check_exercise_concepts<'a>(
 /// Prints an error and returns true if following the prerequisites of
 /// `concept` leads to a cycle.
 fn check_for_cycle(
+    f: &mut FileLinter,
     prereqs_by_concept: &HashMap<&str, Vec<&str>>,
     concept: &str,
     prereq_path: &mut Vec<String>,
     slug: &str,
-    path: &str,
 ) -> bool {
     if prereq_path.iter().any(|c| c == concept) {
         let mut cycle = prereq_path.clone();
@@ -639,7 +452,7 @@ fn check_for_cycle(
             "The Concept Exercise {} has a cycle in its `prerequisites`: {formatted} forming a cycle",
             q(slug)
         );
-        print_error(&msg, path, "");
+        f.fail(&msg);
         return true;
     }
     let Some(prereqs) = prereqs_by_concept.get(concept) else {
@@ -648,23 +461,18 @@ fn check_for_cycle(
     prereq_path.push(concept.to_string());
     let had_cycle = prereqs
         .iter()
-        .any(|p| check_for_cycle(prereqs_by_concept, p, prereq_path, slug, path));
+        .any(|p| check_for_cycle(f, prereqs_by_concept, p, prereq_path, slug));
     prereq_path.pop();
     had_cycle
 }
 
 fn check_concept_exercise_prerequisites(
+    f: &mut FileLinter,
     exercises: &[ConceptExercise],
     concept_slugs: &HashSet<&str>,
     taught: &HashSet<&str>,
-    ok: &mut bool,
-    path: &str,
 ) {
     let mut prereqs_by_concept: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut fail = |msg: String| {
-        print_error(&msg, path, "");
-        *ok = false;
-    };
     for e in exercises.iter().filter(|e| e.status.is_visible()) {
         for c in &e.concepts {
             prereqs_by_concept.entry(c).or_default();
@@ -675,17 +483,17 @@ fn check_concept_exercise_prerequisites(
             }
             let start = format!("The Concept Exercise {} has {} in", q(&e.slug), q(prereq));
             if e.concepts.contains(prereq) {
-                fail(format!(
+                f.fail(&format!(
                     "{start} both its `prerequisites` and its `concepts`"
                 ));
             } else if !taught.contains(prereq.as_str()) {
-                fail(format!(
+                f.fail(&format!(
                     "{start} its `prerequisites`, which is not in the `concepts` array of any other \
                      user-facing Concept Exercise"
                 ));
             }
             if !concept_slugs.contains(prereq.as_str()) {
-                fail(format!(
+                f.fail(&format!(
                     "{start} its `prerequisites`, which is not a `slug` in the top-level `concepts` array"
                 ));
             }
@@ -693,8 +501,7 @@ fn check_concept_exercise_prerequisites(
     }
     for e in exercises.iter().filter(|e| e.status.is_visible()) {
         for c in &e.concepts {
-            if check_for_cycle(&prereqs_by_concept, c, &mut vec![], &e.slug, path) {
-                *ok = false;
+            if check_for_cycle(f, &prereqs_by_concept, c, &mut vec![], &e.slug) {
                 break;
             }
         }
@@ -702,10 +509,10 @@ fn check_concept_exercise_prerequisites(
 }
 
 fn check_practice_exercise_prerequisites(
+    f: &mut FileLinter,
     exercises: &[PracticeExercise],
     concept_slugs: &HashSet<&str>,
     taught: &HashSet<&str>,
-    path: &str,
 ) {
     let mut not_taught = vec![];
     let mut not_in_concepts = vec![];
@@ -721,16 +528,16 @@ fn check_practice_exercise_prerequisites(
     }
     let start = format!(
         "The following concepts exist in the `prerequisites` array of a Practice Exercise in {}, but",
-        q(path)
+        q(f.path)
     );
     if !not_taught.is_empty() {
         let msg =
             format!("{start} are not in the `concepts` array of any user-facing Concept Exercise");
-        warn(&msg, &not_taught.join("\n"), true);
+        f.warn(&msg, &not_taught.join("\n"));
     }
     if !not_in_concepts.is_empty() {
         let msg = format!("{start} do not exist in the top-level `concepts` array");
-        warn(&msg, &not_in_concepts.join("\n"), true);
+        f.warn(&msg, &not_in_concepts.join("\n"));
     }
 }
 
@@ -752,24 +559,19 @@ fn status_msg(kind: &str, slug: &str, status: Status, problem: &str) -> String {
 /// Checks the `prerequisites` and `concepts` (or `practices`) of each
 /// exercise, according to its status.
 fn check_status_arrays(
+    f: &mut FileLinter,
     kind: &str,
     exercises: &[(&str, Status, &[String], &[String])],
-    ok: &mut bool,
-    path: &str,
 ) {
     let is_concept = kind == "Concept Exercise";
     let arrays = if is_concept { "concepts" } else { "practices" };
-    let mut fail = |msg: String| {
-        print_error(&msg, path, "");
-        *ok = false;
-    };
     let mut empty_prereqs = vec![];
     for &(slug, status, concepts, prereqs) in exercises {
         match status {
             Status::Wip => (),
             Status::Deprecated => {
                 if !concepts.is_empty() {
-                    fail(status_msg(
+                    f.fail(&status_msg(
                         kind,
                         slug,
                         status,
@@ -777,7 +579,7 @@ fn check_status_arrays(
                     ));
                 }
                 if !prereqs.is_empty() {
-                    fail(status_msg(
+                    f.fail(&status_msg(
                         kind,
                         slug,
                         status,
@@ -787,7 +589,7 @@ fn check_status_arrays(
             }
             _ if is_concept => {
                 if concepts.is_empty() {
-                    fail(status_msg(
+                    f.fail(&status_msg(
                         kind,
                         slug,
                         status,
@@ -800,13 +602,13 @@ fn check_status_arrays(
             }
             _ => {
                 if slug == "hello-world" && !prereqs.is_empty() {
-                    fail("The Practice Exercise `hello-world` must have an empty array of `prerequisites`".into());
+                    f.fail("The Practice Exercise `hello-world` must have an empty array of `prerequisites`");
                 }
             }
         }
     }
     if empty_prereqs.len() >= 2 {
-        fail(format!(
+        f.fail(&format!(
             "The Concept Exercises {} each have an empty array of `prerequisites`, but only one Concept \
              Exercise is allowed to have that",
             empty_prereqs.join(", ")
@@ -814,15 +616,11 @@ fn check_status_arrays(
     }
 }
 
-fn check_slugs_and_foregone(t: &TrackConfig, ok: &mut bool, path: &str) {
-    let mut fail = |msg: String| {
-        print_error(&msg, path, "");
-        *ok = false;
-    };
+fn check_slugs_and_foregone(f: &mut FileLinter, t: &TrackConfig) {
     let mut concept_slugs = BTreeSet::new();
     for e in &t.exercises.concept {
         if !concept_slugs.insert(e.slug.as_str()) {
-            fail(format!(
+            f.fail(&format!(
                 "There is more than one Concept Exercise with the slug {}",
                 q(&e.slug)
             ));
@@ -831,24 +629,24 @@ fn check_slugs_and_foregone(t: &TrackConfig, ok: &mut bool, path: &str) {
     let mut practice_slugs = HashSet::new();
     for e in &t.exercises.practice {
         if !practice_slugs.insert(e.slug.as_str()) {
-            fail(format!(
+            f.fail(&format!(
                 "There is more than one Practice Exercise with the slug {}",
                 q(&e.slug)
             ));
         }
     }
     for slug in concept_slugs.iter().filter(|s| practice_slugs.contains(*s)) {
-        fail(format!(
+        f.fail(&format!(
             "The slug {} is used for both a Concept Exercise and a Practice Exercise, but must only appear once on the track",
             q(slug)
         ));
     }
     if !practice_slugs.contains("hello-world") {
-        fail("There must be a Practice Exercise with the slug `hello-world`".into());
+        f.fail("There must be a Practice Exercise with the slug `hello-world`");
     }
     for slug in &t.exercises.foregone {
         if concept_slugs.contains(slug.as_str()) || practice_slugs.contains(slug.as_str()) {
-            fail(format!(
+            f.fail(&format!(
                 "The `exercises.foregone` array contains the slug {}, but there is an implemented exercise with that slug",
                 q(slug)
             ));
@@ -856,15 +654,15 @@ fn check_slugs_and_foregone(t: &TrackConfig, ok: &mut bool, path: &str) {
     }
 }
 
-fn check_file_patterns_overlap(t: &TrackConfig, ok: &mut bool, path: &str) {
-    let f = &t.files;
+fn check_file_patterns_overlap(f: &mut FileLinter, t: &TrackConfig) {
+    let p = &t.files;
     let patterns: HashMap<&str, &Vec<String>> = HashMap::from([
-        ("solution", &f.solution),
-        ("test", &f.test),
-        ("exemplar", &f.exemplar),
-        ("example", &f.example),
-        ("editor", &f.editor),
-        ("invalidator", &f.invalidator),
+        ("solution", &p.solution),
+        ("test", &p.test),
+        ("exemplar", &p.exemplar),
+        ("example", &p.example),
+        ("editor", &p.editor),
+        ("invalidator", &p.invalidator),
     ]);
     let pairs = [
         ("solution", "test"),
@@ -897,31 +695,22 @@ fn check_file_patterns_overlap(t: &TrackConfig, ok: &mut bool, path: &str) {
                 "The values in the `files.{key1}` and `files.{key2}` keys must not overlap, but the {} value appears in both",
                 q(pattern)
             );
-            print_error(&msg, path, "");
-            *ok = false;
+            f.fail(&msg);
         }
     }
 }
 
 /// Performs the checks that involve more than one value, after decoding the
 /// track config.
-fn satisfies_second_pass(contents: &str, path: &str) -> bool {
+fn check_second_pass(f: &mut FileLinter, contents: &str) {
     let t = TrackConfig::from_contents(contents);
-    let mut ok = true;
     let concept_slugs: HashSet<&str> = t.concepts.iter().map(|c| c.slug.as_str()).collect();
-    check_practices(&t.exercises.practice, &concept_slugs, path);
-    let taught = check_exercise_concepts(&t.exercises.concept, &concept_slugs, &mut ok, path);
-    check_concept_exercise_prerequisites(
-        &t.exercises.concept,
-        &concept_slugs,
-        &taught,
-        &mut ok,
-        path,
-    );
-    check_practice_exercise_prerequisites(&t.exercises.practice, &concept_slugs, &taught, path);
-    let concept: Vec<_> = t
-        .exercises
-        .concept
+    let (concept, practice) = (&t.exercises.concept, &t.exercises.practice);
+    check_practices(f, practice, &concept_slugs);
+    let taught = check_exercise_concepts(f, concept, &concept_slugs);
+    check_concept_exercise_prerequisites(f, concept, &concept_slugs, &taught);
+    check_practice_exercise_prerequisites(f, practice, &concept_slugs, &taught);
+    let concept: Vec<_> = concept
         .iter()
         .map(|e| {
             (
@@ -932,10 +721,8 @@ fn satisfies_second_pass(contents: &str, path: &str) -> bool {
             )
         })
         .collect();
-    check_status_arrays("Concept Exercise", &concept, &mut ok, path);
-    let practice: Vec<_> = t
-        .exercises
-        .practice
+    check_status_arrays(f, "Concept Exercise", &concept);
+    let practice: Vec<_> = practice
         .iter()
         .map(|e| {
             (
@@ -946,10 +733,9 @@ fn satisfies_second_pass(contents: &str, path: &str) -> bool {
             )
         })
         .collect();
-    check_status_arrays("Practice Exercise", &practice, &mut ok, path);
-    check_slugs_and_foregone(&t, &mut ok, path);
-    check_file_patterns_overlap(&t, &mut ok, path);
-    ok
+    check_status_arrays(f, "Practice Exercise", &practice);
+    check_slugs_and_foregone(f, &t);
+    check_file_patterns_overlap(f, &t);
 }
 
 /// Returns the non-empty string `slug` values of the objects in the array at
@@ -974,17 +760,13 @@ fn slugs_in(data: &Value, keys: &[&str]) -> BTreeSet<String> {
 
 /// Checks that the exercise and concept directories match the slugs in the
 /// track config.
-fn check_dirs_in_sync(track_dir: &str, data: &Value, ok: &mut bool, path: &str) {
-    let mut fail = |msg: String| {
-        print_error(&msg, path, "");
-        *ok = false;
-    };
+fn check_dirs_in_sync(f: &mut FileLinter, track_dir: &str, data: &Value) {
     for kind in ["concept", "practice"] {
         let slugs = slugs_in(data, &["exercises", kind]);
         let dir = crate::path::join_all(&[track_dir, "exercises", kind]);
         let dir_slugs: BTreeSet<String> = crate::fs::sorted_subdirs(&dir).into_iter().collect();
         for slug in dir_slugs.difference(&slugs) {
-            fail(format!(
+            f.fail(&format!(
                 "{} contains a directory named {}, which is not a `slug` in the array of {kind} exercises. \
                  Please add the exercise to that array. If the exercise is not ready to be shown on the \
                  website, please set its `status` value to \"wip\"",
@@ -993,7 +775,7 @@ fn check_dirs_in_sync(track_dir: &str, data: &Value, ok: &mut bool, path: &str) 
             ));
         }
         for slug in slugs.difference(&dir_slugs) {
-            fail(format!(
+            f.fail(&format!(
                 "The {} {kind} exercise is missing its required files. Please create the {} directory with \
                  its required files",
                 q(slug),
@@ -1005,7 +787,7 @@ fn check_dirs_in_sync(track_dir: &str, data: &Value, ok: &mut bool, path: &str) 
     let dir = join(track_dir, "concepts");
     let dir_slugs: BTreeSet<String> = crate::fs::sorted_subdirs(&dir).into_iter().collect();
     for slug in dir_slugs.difference(&slugs) {
-        fail(format!(
+        f.fail(&format!(
             "{} contains a directory named {}, which is not a `slug` in the concepts array. Please add the \
              concept to that array",
             q(&dir),
@@ -1013,7 +795,7 @@ fn check_dirs_in_sync(track_dir: &str, data: &Value, ok: &mut bool, path: &str) 
         ));
     }
     for slug in slugs.difference(&dir_slugs) {
-        fail(format!(
+        f.fail(&format!(
             "The {} concept is missing its required files. Please create the {} directory with its required files",
             q(slug),
             q(&join(&dir, slug))
@@ -1021,18 +803,15 @@ fn check_dirs_in_sync(track_dir: &str, data: &Value, ok: &mut bool, path: &str) 
     }
 }
 
-pub fn is_track_config_valid(track_dir: &str) -> bool {
+pub fn check(l: &mut Linter, track_dir: &str) {
     let path = join(track_dir, "config.json");
-    let data = parse_json_file(&path, false);
-    let mut ok = data
-        .as_ref()
-        .is_some_and(|d| satisfies_first_pass(d, &path));
-    // Perform the second pass only if the track passes every previous check.
-    if ok {
-        ok = satisfies_second_pass(&crate::fs::read(&path), &path);
-    }
+    let data = l.parse_json_file(&path, false);
+    let f = &mut l.file(&path);
+    // Perform the second pass only if the track passes the first.
     if let Some(data) = &data {
-        check_dirs_in_sync(track_dir, data, &mut ok, &path);
+        if satisfies_first_pass(f, data) {
+            check_second_pass(f, &crate::fs::read(&path));
+        }
+        check_dirs_in_sync(f, track_dir, data);
     }
-    ok
 }

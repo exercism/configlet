@@ -1,252 +1,154 @@
 //! Checks of the exercise and concept directories.
 
-use super::validators::*;
+use super::checks::{Check, JSON_ROOT};
+use super::{FileLinter, Linter};
+use crate::config::ExerciseKind;
 use crate::fs::sorted_subdirs;
 use crate::path::{dir_exists, join, join_all};
 use serde_json::Value;
 
-fn has_valid_representer(data: &Value, path: &str) -> bool {
-    const K: &str = "representer";
-    if !data.get(K).is_some() {
-        return true;
-    }
-    has_object(data, K, path, "", true)
-        && has_integer(data.get(K).unwrap(), "version", path, K, true, (1, 1000))
-}
-
-fn has_valid_files(data: &Value, path: &str, exercise_dir: &str, example_key: &str) -> bool {
+fn has_valid_files(
+    f: &mut FileLinter,
+    data: &Value,
+    exercise_dir: &str,
+    kind: ExerciseKind,
+) -> bool {
     const K: &str = "files";
-    if !has_object(data, K, path, "", true) {
+    if !f.has_object(data, K, true) {
         return false;
     }
-    let d = data.get(K).unwrap();
+    let files = &data[K];
+    let example = match kind {
+        ExerciseKind::Concept => "exemplar",
+        ExerciseKind::Practice => "example",
+    };
     let checks = [
-        has_array_of_files(d, "solution", path, K, exercise_dir, true),
-        has_array_of_files(d, "test", path, K, exercise_dir, true),
-        has_array_of_files(d, example_key, path, K, exercise_dir, true),
-        has_array_of_files(d, "editor", path, K, exercise_dir, false),
-        has_array_of_files(d, "invalidator", path, K, exercise_dir, false),
+        f.has_files(files, "solution", K, exercise_dir, true),
+        f.has_files(files, "test", K, exercise_dir, true),
+        f.has_files(files, example, K, exercise_dir, true),
+        f.has_files(files, "editor", K, exercise_dir, false),
+        f.has_files(files, "invalidator", K, exercise_dir, false),
     ];
     checks.iter().all(|&ok| ok)
 }
 
 fn is_valid_exercise_config(
+    f: &mut FileLinter,
     data: &Value,
-    path: &str,
     exercise_dir: &str,
-    is_concept: bool,
+    kind: ExerciseKind,
 ) -> bool {
-    if !is_object(data, JSON_ROOT, path, "", "") {
+    use super::checks::Format::{Kebab, Url};
+    if !f.is_object(data, JSON_ROOT) {
         return false;
     }
-    let optional = Check {
-        required: false,
-        ..Check::default()
-    };
-    let unique = Check {
-        unique: true,
-        ..Check::default()
-    };
-    let optional_unique = Check {
-        required: false,
-        unique: true,
-        ..Check::default()
+    let is_concept = kind == ExerciseKind::Concept;
+    let optional = Check::optional();
+    let authors = if is_concept {
+        Check::required()
+    } else {
+        optional
     };
     let checks = [
-        has_string(
-            data,
-            "blurb",
-            path,
-            "",
-            Check {
-                max_len: 350,
-                ..Check::default()
-            },
-        ),
-        has_string(data, "source", path, "", optional),
-        has_string(
-            data,
-            "source_url",
-            path,
-            "",
-            Check {
-                url: true,
-                ..optional
-            },
-        ),
-        has_array_of_strings(
-            data,
-            "authors",
-            path,
-            "",
-            if is_concept { unique } else { optional_unique },
-        ),
-        has_array_of_strings(data, "contributors", path, "", optional_unique),
-        has_valid_files(
-            data,
-            path,
-            exercise_dir,
-            if is_concept { "exemplar" } else { "example" },
-        ),
-        has_string(data, "language_versions", path, "", optional),
+        f.has_string(data, "blurb", "", Check::required().max_len(350)),
+        f.has_string(data, "source", "", optional),
+        f.has_string(data, "source_url", "", optional.format(Url)),
+        f.has_strings(data, "authors", "", authors.unique()),
+        f.has_strings(data, "contributors", "", optional.unique()),
+        has_valid_files(f, data, exercise_dir, kind),
+        f.has_string(data, "language_versions", "", optional),
         if is_concept {
-            has_array_of_strings(data, "forked_from", path, "", optional_unique)
+            f.has_strings(data, "forked_from", "", optional.unique())
         } else {
-            has_boolean(data, "test_runner", path, "", false)
+            f.has_boolean(data, "test_runner", "", false)
         },
-        has_valid_representer(data, path),
-        has_string(
-            data,
-            "icon",
-            path,
-            "",
-            Check {
-                kebab: true,
-                ..optional
-            },
-        ),
+        data.get("representer").is_none()
+            || (f.has_object(data, "representer", true)
+                && f.has_integer(&data["representer"], "version", "representer", 1..=1000)),
+        f.has_string(data, "icon", "", optional.format(Kebab)),
     ];
     checks.iter().all(|&ok| ok)
 }
 
 /// Checks the `.meta/config.json` file of every exercise of the given kind.
-pub fn is_every_exercise_config_valid(track_dir: &str, kind: &str) -> bool {
-    let exercises_dir = join_all(&[track_dir, "exercises", kind]);
-    let mut ok = true;
+pub fn check_configs(l: &mut Linter, track_dir: &str, kind: ExerciseKind) {
+    let exercises_dir = join_all(&[track_dir, "exercises", kind.as_str()]);
     for slug in sorted_subdirs(&exercises_dir) {
         let exercise_dir = join(&exercises_dir, &slug);
         let path = join_all(&[&exercise_dir, ".meta", "config.json"]);
-        if !parse_json_file(&path, false).is_some_and(|data| {
-            is_valid_exercise_config(&data, &path, &exercise_dir, kind == "concept")
-        }) {
-            ok = false;
+        if let Some(data) = l.parse_json_file(&path, false) {
+            is_valid_exercise_config(&mut l.file(&path), &data, &exercise_dir, kind);
         }
     }
-    ok
 }
 
-/// Returns true if every exercise of the given kind has the required docs.
-pub fn exercise_docs_exist(track_dir: &str, kind: &str) -> bool {
-    let docs: &[&str] = if kind == "concept" {
-        &[
+/// Checks that every exercise of the given kind has the required docs.
+pub fn check_docs(l: &mut Linter, track_dir: &str, kind: ExerciseKind) {
+    let docs: &[&str] = match kind {
+        ExerciseKind::Concept => &[
             ".docs/hints.md",
             ".docs/instructions.md",
             ".docs/introduction.md",
-        ]
-    } else {
-        &[".docs/instructions.md"]
+        ],
+        ExerciseKind::Practice => &[".docs/instructions.md"],
     };
-    subdirs_contain(&join_all(&[track_dir, "exercises", kind]), docs)
+    l.subdirs_contain(&join_all(&[track_dir, "exercises", kind.as_str()]), docs);
 }
 
-fn is_valid_link(data: &Value, context: &str, path: &str) -> bool {
-    if !is_object(data, context, path, "", "") {
-        let msg = format!("At least one element of the top-level array is not an object: {data}");
-        print_error(&msg, path, "");
-        return false;
+fn is_valid_link(f: &mut FileLinter, data: &Value, context: &str) -> bool {
+    use super::checks::Format::Url;
+    if !f.is_object(data, context) {
+        return f.fail(&format!(
+            "At least one element of the top-level array is not an object: {data}"
+        ));
     }
-    let optional_url = Check {
-        required: false,
-        url: true,
-        ..Check::default()
-    };
     let checks = [
-        has_string(
-            data,
-            "url",
-            path,
-            context,
-            Check {
-                url: true,
-                ..Check::default()
-            },
-        ),
-        has_string(data, "description", path, context, Check::default()),
-        has_string(data, "icon_url", path, context, optional_url),
+        f.has_string(data, "url", context, Check::required().format(Url)),
+        f.has_string(data, "description", context, Check::required()),
+        f.has_string(data, "icon_url", context, Check::optional().format(Url)),
     ];
     checks.iter().all(|&ok| ok)
 }
 
-pub fn is_every_concept_links_file_valid(track_dir: &str) -> bool {
+pub fn check_concept_links(l: &mut Linter, track_dir: &str) {
     let concepts_dir = join(track_dir, "concepts");
-    let mut ok = true;
     for slug in sorted_subdirs(&concepts_dir) {
         let path = join_all(&[&concepts_dir, &slug, "links.json"]);
-        if !parse_json_file(&path, true).is_some_and(|data| {
-            is_array_of(
-                &data,
-                JSON_ROOT,
-                &path,
-                is_valid_link,
-                false,
-                (0, usize::MAX),
-                "",
-            )
-        }) {
-            ok = false;
+        if let Some(data) = l.parse_json_file(&path, true) {
+            let check = Check::optional().len(0, usize::MAX);
+            l.file(&path)
+                .is_array(&data, JSON_ROOT, check, is_valid_link);
         }
     }
-    ok
 }
 
-fn is_valid_concept_config(data: &Value, path: &str) -> bool {
-    if !is_object(data, JSON_ROOT, path, "", "") {
+fn is_valid_concept_config(f: &mut FileLinter, data: &Value) -> bool {
+    if !f.is_object(data, JSON_ROOT) {
         return false;
     }
     let checks = [
-        has_string(
-            data,
-            "blurb",
-            path,
-            "",
-            Check {
-                max_len: 350,
-                ..Check::default()
-            },
-        ),
-        has_array_of_strings(
-            data,
-            "authors",
-            path,
-            "",
-            Check {
-                unique: true,
-                ..Check::default()
-            },
-        ),
-        has_array_of_strings(
-            data,
-            "contributors",
-            path,
-            "",
-            Check {
-                required: false,
-                unique: true,
-                ..Check::default()
-            },
-        ),
+        f.has_string(data, "blurb", "", Check::required().max_len(350)),
+        f.has_strings(data, "authors", "", Check::required().unique()),
+        f.has_strings(data, "contributors", "", Check::optional().unique()),
     ];
     checks.iter().all(|&ok| ok)
 }
 
-pub fn is_every_concept_config_valid(track_dir: &str) -> bool {
+pub fn check_concept_configs(l: &mut Linter, track_dir: &str) {
     let concepts_dir = join(track_dir, "concepts");
-    let mut ok = true;
     for slug in sorted_subdirs(&concepts_dir) {
         let path = join_all(&[&concepts_dir, &slug, ".meta", "config.json"]);
-        if !parse_json_file(&path, false).is_some_and(|data| is_valid_concept_config(&data, &path))
-        {
-            ok = false;
+        if let Some(data) = l.parse_json_file(&path, false) {
+            is_valid_concept_config(&mut l.file(&path), &data);
         }
     }
-    ok
 }
 
-pub fn concept_docs_exist(track_dir: &str) -> bool {
-    subdirs_contain(
+pub fn check_concept_docs(l: &mut Linter, track_dir: &str) {
+    l.subdirs_contain(
         &join(track_dir, "concepts"),
         &["about.md", "introduction.md"],
-    )
+    );
 }
 
 /// Returns true if the track `config.json` file has `"active": true`.
@@ -254,22 +156,20 @@ fn is_active_track(track_dir: &str) -> bool {
     std::fs::read_to_string(join(track_dir, "config.json"))
         .ok()
         .and_then(|c| serde_json::from_str::<Value>(&c).ok())
-        .is_some_and(|j| {
-            matches!(j, Value::Object(_)) && j.get("active") == Some(&Value::Bool(true))
-        })
+        .is_some_and(|j| j.get("active") == Some(&Value::Bool(true)))
 }
 
-pub fn shared_exercise_docs_exist(track_dir: &str) -> bool {
-    dir_contains(
+pub fn check_shared_docs(l: &mut Linter, track_dir: &str) {
+    l.dir_contains(
         &join_all(&[track_dir, "exercises", "shared", ".docs"]),
         &["help.md", "tests.md"],
-    )
+    );
 }
 
-/// Returns true if the `docs` directory has the required files. An active
-/// track must also have a `docs/SIGN_UP_SNIPPET.txt` file, which the website
-/// shows during sign-up.
-pub fn track_docs_exist(track_dir: &str) -> bool {
+/// Checks that the `docs` directory has the required files. An active track
+/// must also have a `docs/SIGN_UP_SNIPPET.txt` file, which the website shows
+/// during sign-up.
+pub fn check_track_docs(l: &mut Linter, track_dir: &str) {
     let docs_dir = join(track_dir, "docs");
     let docs = [
         "ABOUT.md",
@@ -279,20 +179,17 @@ pub fn track_docs_exist(track_dir: &str) -> bool {
         "SNIPPET.txt",
         "TESTS.md",
     ];
-    let mut ok = dir_contains(&docs_dir, &docs);
-    if dir_exists(&docs_dir)
-        && is_active_track(track_dir)
-        && !dir_contains(&docs_dir, &["SIGN_UP_SNIPPET.txt"])
-    {
-        ok = false;
+    l.dir_contains(&docs_dir, &docs);
+    if dir_exists(&docs_dir) && is_active_track(track_dir) {
+        l.dir_contains(&docs_dir, &["SIGN_UP_SNIPPET.txt"]);
     }
-    ok
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lint::track_config::is_valid_practice_exercise;
+    use crate::path::{join, join_all};
 
     fn practice_exercise(uuid: &str, spec_slug: Option<Value>) -> Value {
         let mut s = format!(
@@ -307,8 +204,13 @@ mod tests {
 
     #[test]
     fn problem_specifications_slug() {
-        let ok = |uuid, v| {
-            is_valid_practice_exercise(&practice_exercise(uuid, v), "practice", "config.json")
+        let mut l = Linter::default();
+        let mut ok = |uuid, v| {
+            is_valid_practice_exercise(
+                &mut l.file("config.json"),
+                &practice_exercise(uuid, v),
+                "practice",
+            )
         };
         assert!(ok(
             "11111111-1111-4111-8111-111111111111",
@@ -337,6 +239,11 @@ mod tests {
             "SNIPPET.txt",
             "TESTS.md",
         ];
+        let track_docs_ok = |dir: &str| {
+            let mut l = Linter::default();
+            check_track_docs(&mut l, dir);
+            l.errors == 0
+        };
         let setup = |config: &str, docs: &[&str]| {
             let _ = std::fs::remove_dir_all(dir);
             std::fs::create_dir_all(join(dir, "docs")).unwrap();
@@ -347,15 +254,15 @@ mod tests {
         };
         let active = r#"{"slug": "foo", "active": true}"#;
         setup(active, &[&every[..], &["SIGN_UP_SNIPPET.txt"]].concat());
-        assert!(track_docs_exist(dir));
+        assert!(track_docs_ok(dir));
         setup(active, &every);
-        assert!(!track_docs_exist(dir));
+        assert!(!track_docs_ok(dir));
         setup(r#"{"slug": "foo", "active": false}"#, &every);
-        assert!(track_docs_exist(dir));
+        assert!(track_docs_ok(dir));
         setup(r#"{"slug": "foo"}"#, &every);
-        assert!(track_docs_exist(dir));
+        assert!(track_docs_ok(dir));
         setup("{", &every);
-        assert!(track_docs_exist(dir));
+        assert!(track_docs_ok(dir));
         setup(
             active,
             &[
@@ -367,10 +274,10 @@ mod tests {
                 "SIGN_UP_SNIPPET.txt",
             ],
         );
-        assert!(!track_docs_exist(dir));
+        assert!(!track_docs_ok(dir));
         setup(active, &[]);
         std::fs::remove_dir_all(join(dir, "docs")).unwrap();
-        assert!(!track_docs_exist(dir));
+        assert!(!track_docs_ok(dir));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

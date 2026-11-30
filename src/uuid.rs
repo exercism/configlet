@@ -39,7 +39,7 @@ pub fn uuid(n: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lint::validators::is_uuid_v4;
+    use crate::lint::checks::is_uuid_v4;
     use std::collections::HashSet;
 
     #[test]

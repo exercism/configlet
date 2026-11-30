@@ -1,6 +1,9 @@
 //! Checks of the `.approaches` and `.articles` directories of exercises.
 
-use super::validators::*;
+use super::checks::Format::{Kebab, Uuid};
+use super::checks::{Check, JSON_ROOT};
+use super::{FileLinter, Linter};
+use crate::config::ExerciseKind;
 use crate::fs::sorted_subdirs;
 use crate::path::{dir_exists, file_exists, join, join_all, parent};
 use serde_json::Value;
@@ -12,6 +15,14 @@ pub enum DocumentKind {
 }
 
 impl DocumentKind {
+    /// The key of the array in the `config.json` file.
+    fn key(self) -> &'static str {
+        match self {
+            DocumentKind::Approaches => "approaches",
+            DocumentKind::Articles => "articles",
+        }
+    }
+
     fn dir(self) -> &'static str {
         match self {
             DocumentKind::Approaches => ".approaches",
@@ -27,230 +38,129 @@ impl DocumentKind {
     }
 }
 
-fn check_file_not_missing_or_empty(path: &str, msg_missing: &str) -> bool {
+/// Returns true if the file at `path` exists and is not empty. Otherwise
+/// prints `msg_missing` or an error about the empty file.
+fn check_file_not_missing_or_empty(l: &mut Linter, path: &str, msg_missing: &str) -> bool {
     if !file_exists(path) {
-        print_error(msg_missing, path, "");
-        false
+        l.fail_at(path, msg_missing, "")
     } else if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
-        print_error("The below file is empty", path, "");
-        false
+        l.fail_at(path, "The below file is empty", "")
     } else {
         true
     }
 }
 
-fn has_valid_introduction(data: &Value, path: &str) -> bool {
+fn has_valid_introduction(f: &mut FileLinter, data: &Value) {
     const K: &str = "introduction";
-    let mut ok = false;
-    if has_object(data, K, path, "", false) {
+    if f.has_object(data, K, false) {
         // The Nim implementation exits with this error for a missing key.
-        let d = data
+        let intro = data
             .get(K)
             .unwrap_or_else(|| crate::cli::show_error("key not found: introduction"));
-        let checks = [
-            has_array_of_strings(
-                d,
-                "authors",
-                path,
-                K,
-                Check {
-                    unique: true,
-                    ..Check::default()
-                },
-            ),
-            has_array_of_strings(
-                d,
-                "contributors",
-                path,
-                K,
-                Check {
-                    required: false,
-                    ..Check::default()
-                },
-            ),
-        ];
-        ok = checks.iter().all(|&ok| ok);
+        f.has_strings(intro, "authors", K, Check::required().unique());
+        f.has_strings(intro, "contributors", K, Check::optional());
     }
     if data.get(K).is_some() {
-        let intro_path = join(parent(path), "introduction.md");
+        let path = join(parent(f.path), "introduction.md");
         let msg = format!(
             "The config.json '{K}' object is present, but there is no corresponding introduction file at the below location"
         );
-        if !check_file_not_missing_or_empty(&intro_path, &msg) {
-            ok = false;
-        }
+        check_file_not_missing_or_empty(f.linter, &path, &msg);
     }
-    ok
 }
 
 fn is_valid_approach_or_article(
+    f: &mut FileLinter,
     data: &Value,
     context: &str,
-    path: &str,
     kind: DocumentKind,
 ) -> bool {
-    if !is_object(data, context, path, "", "") {
+    if !f.is_object(data, context) {
         return false;
     }
-    let optional = Check {
-        required: false,
-        ..Check::default()
-    };
     let checks = [
-        has_string(
-            data,
-            "uuid",
-            path,
-            context,
-            Check {
-                uuid: true,
-                ..Check::default()
-            },
-        ),
-        has_string(
-            data,
-            "slug",
-            path,
-            context,
-            Check {
-                kebab: true,
-                ..Check::default()
-            },
-        ),
-        has_string(
-            data,
-            "title",
-            path,
-            context,
-            Check {
-                max_len: 255,
-                ..Check::default()
-            },
-        ),
-        has_string(
-            data,
-            "blurb",
-            path,
-            context,
-            Check {
-                max_len: 280,
-                ..Check::default()
-            },
-        ),
-        has_array_of_strings(
-            data,
-            "authors",
-            path,
-            context,
-            Check {
-                unique: true,
-                ..Check::default()
-            },
-        ),
-        has_array_of_strings(data, "contributors", path, context, optional),
-        kind == DocumentKind::Articles || has_valid_analyzer_tags(data, path),
+        f.has_string(data, "uuid", context, Check::required().format(Uuid)),
+        f.has_string(data, "slug", context, Check::required().format(Kebab)),
+        f.has_string(data, "title", context, Check::required().max_len(255)),
+        f.has_string(data, "blurb", context, Check::required().max_len(280)),
+        f.has_strings(data, "authors", context, Check::required().unique()),
+        f.has_strings(data, "contributors", context, Check::optional()),
+        kind == DocumentKind::Articles || f.has_valid_analyzer_tags(data),
     ];
     if !checks.iter().all(|&ok| ok) {
         return false;
     }
-    let slug = data.get("slug").and_then(Value::as_str).unwrap_or_default();
-    let dir = parent(path);
+    let slug = data["slug"].as_str().unwrap_or_default();
+    let dir = parent(f.path);
     let slug_dir = join(&dir, slug);
     let start =
         format!("A config.json '{context}.slug' value is '{slug}', but there is no corresponding");
-    let mut ok = true;
-    if !dir_exists(&slug_dir) {
-        print_error(
-            &format!("{start} directory at the below location"),
+    let l = &mut *f.linter;
+    let mut ok = dir_exists(&slug_dir)
+        || l.fail_at(
             &slug_dir,
+            &format!("{start} directory at the below location"),
             "",
         );
-        ok = false;
-    }
     let content_msg = format!("{start} content file at the below location");
-    ok &= check_file_not_missing_or_empty(&join(&slug_dir, "content.md"), &content_msg);
+    ok &= check_file_not_missing_or_empty(l, &join(&slug_dir, "content.md"), &content_msg);
     let snippet_msg = format!("{start} snippet file at the below location");
-    let snippet = if dir.ends_with(DocumentKind::Approaches.dir()) {
-        "snippet.txt"
-    } else {
-        "snippet.md"
-    };
-    ok &= check_file_not_missing_or_empty(&join(&slug_dir, snippet), &snippet_msg);
+    ok &= check_file_not_missing_or_empty(l, &join(&slug_dir, kind.snippet()), &snippet_msg);
     ok
 }
 
-fn is_valid_approach(data: &Value, context: &str, path: &str) -> bool {
-    is_valid_approach_or_article(data, context, path, DocumentKind::Approaches)
-}
-
-fn is_valid_article(data: &Value, context: &str, path: &str) -> bool {
-    is_valid_approach_or_article(data, context, path, DocumentKind::Articles)
-}
-
-fn is_valid_config(data: &Value, path: &str, kind: DocumentKind) -> bool {
-    if !is_object(data, JSON_ROOT, path, "", "") {
-        return false;
+fn check_config(f: &mut FileLinter, data: &Value, kind: DocumentKind) {
+    if !f.is_object(data, JSON_ROOT) {
+        return;
     }
-    let key = &kind.dir()[1..];
-    let item_check = if kind == DocumentKind::Approaches {
-        is_valid_approach
-    } else {
-        is_valid_article
-    };
-    let checks = [
-        kind == DocumentKind::Articles || has_valid_introduction(data, path),
-        has_array_of(data, key, path, item_check, "", false, (1, usize::MAX), ""),
-    ];
-    if !checks.iter().all(|&ok| ok) {
-        return false;
+    let errors = f.linter.errors;
+    if kind == DocumentKind::Approaches {
+        has_valid_introduction(f, data);
     }
-    let slugs: Vec<&str> = data
-        .get(key)
-        .and_then(Value::as_array)
+    let key = kind.key();
+    f.has_array(data, key, "", Check::optional(), |f, item, context| {
+        is_valid_approach_or_article(f, item, context, kind)
+    });
+    if f.linter.errors > errors {
+        return;
+    }
+    let slugs: Vec<&str> = data[key]
+        .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|e| match e.get("slug") {
-            Some(Value::String(s)) => Some(s.as_str()),
-            _ => None,
-        })
+        .filter_map(|e| e["slug"].as_str())
         .collect();
-    let mut ok = true;
-    for dir in sorted_subdirs(&parent(path)) {
+    for dir in sorted_subdirs(&parent(f.path)) {
         if !slugs.contains(&dir.as_str()) {
-            let msg = format!(
+            f.fail(&format!(
                 "There is no '{key}.slug' key with the value '{dir}', but a sibling directory exists with that name"
-            );
-            print_error(&msg, path, "");
-            ok = false;
+            ));
         }
     }
-    ok
 }
 
-fn is_config_missing_or_valid(exercise_dir: &str, kind: DocumentKind) -> bool {
+fn check_config_if_present(l: &mut Linter, exercise_dir: &str, kind: DocumentKind) {
     let dir = join(exercise_dir, kind.dir());
     let path = join(&dir, "config.json");
     if file_exists(&path) {
-        return parse_json_file(&path, false)
-            .is_some_and(|data| is_valid_config(&data, &path, kind));
+        if let Some(data) = l.parse_json_file(&path, false) {
+            check_config(&mut l.file(&path), &data, kind);
+        }
+        return;
     }
-    let mut ok = true;
     if kind == DocumentKind::Approaches && file_exists(&join(&dir, "introduction.md")) {
-        print_error(
-            "The below directory has an 'introduction.md' file, but does not contain a 'config.json' file",
+        l.fail_at(
             &dir,
+            "The below directory has an 'introduction.md' file, but does not contain a 'config.json' file",
             "",
         );
-        ok = false;
     }
     for subdir in sorted_subdirs(&dir) {
         let msg = format!(
             "The below directory has a '{subdir}' subdirectory, but does not contain a 'config.json' file"
         );
-        print_error(&msg, &dir, "");
-        ok = false;
+        l.fail_at(&dir, &msg, "");
     }
-    ok
 }
 
 /// Returns the number of lines in `s`, including a final line without a
@@ -290,39 +200,32 @@ fn split_lines(s: &str) -> Vec<&str> {
     lines
 }
 
-fn is_every_snippet_valid(exercise_dir: &str, kind: DocumentKind) -> bool {
+fn check_snippets(l: &mut Linter, exercise_dir: &str, kind: DocumentKind) {
     let dir = join(exercise_dir, kind.dir());
-    let mut ok = true;
     for subdir in sorted_subdirs(&dir) {
         let path = join_all(&[&dir, &subdir, kind.snippet()]);
         if let Ok(contents) = std::fs::read_to_string(&path) {
             let n = count_lines_without_code_fence(&contents, kind);
             if n > 8 {
-                print_error(
-                    &format!("The file is {n} lines long, but it must be at most 8 lines long"),
-                    &path,
-                    "",
-                );
-                ok = false;
+                let msg =
+                    format!("The file is {n} lines long, but it must be at most 8 lines long");
+                l.fail_at(&path, &msg, "");
             }
         }
     }
-    ok
 }
 
-pub fn is_every_approach_and_article_valid(track_dir: &str) -> bool {
-    let mut ok = true;
-    for kind in ["concept", "practice"] {
-        let exercises_dir = join_all(&[track_dir, "exercises", kind]);
+pub fn check(l: &mut Linter, track_dir: &str) {
+    for kind in [ExerciseKind::Concept, ExerciseKind::Practice] {
+        let exercises_dir = join_all(&[track_dir, "exercises", kind.as_str()]);
         for slug in sorted_subdirs(&exercises_dir) {
             let exercise_dir = join(&exercises_dir, &slug);
             for dk in [DocumentKind::Approaches, DocumentKind::Articles] {
-                ok &= is_config_missing_or_valid(&exercise_dir, dk);
-                ok &= is_every_snippet_valid(&exercise_dir, dk);
+                check_config_if_present(l, &exercise_dir, dk);
+                check_snippets(l, &exercise_dir, dk);
             }
         }
     }
-    ok
 }
 
 #[cfg(test)]

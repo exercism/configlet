@@ -4,7 +4,7 @@
 //! these structs directly.
 
 use crate::cli::show_error;
-use crate::lint::validators::is_kebab_case;
+use crate::lint::checks::is_kebab_case;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
