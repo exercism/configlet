@@ -77,11 +77,10 @@ jobs:
         if: matrix.os == 'linux'
         run: ./.github/bin/linux-install-musl
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
+      # GitHub-hosted runners already have Rust and rustup installed.
+      - name: Add the Rust target
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
 
       - name: Build binary
         shell: bash
@@ -128,28 +127,16 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
-
-      - name: Install Zig
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29
-        with:
-          version: 0.14.1
-
-      - name: Install cargo-zigbuild
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
-        with:
-          tool: cargo-zigbuild@0.24.1
+      # GitHub-hosted runners already have Rust and rustup installed.
+      - name: Add the Rust target
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
 
       - name: Cross-compile
         shell: bash
         run: ./.github/bin/build
         env:
           TARGET: ${{ matrix.target }}
-          CARGO_SUBCOMMAND: zigbuild
 
       - name: Create archive
         shell: bash

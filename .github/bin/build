@@ -2,10 +2,10 @@
 set -eo pipefail
 
 # Builds configlet for TARGET, and copies the binary to the repo root, where
-# `create-archive` expects it. Set CARGO_SUBCOMMAND to `zigbuild` to link with Zig.
+# `create-archive` expects it.
 # shellcheck disable=SC2153
 target="${TARGET}"
-cargo "${CARGO_SUBCOMMAND:-build}" --release --locked --target "${target}"
+cargo build --release --locked --target "${target}"
 
 binary_name='configlet'
 case "${target}" in

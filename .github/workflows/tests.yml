@@ -42,11 +42,10 @@ jobs:
           git config --global user.email "66069679+exercism-bot@users.noreply.github.com"
           git config --global user.name "Exercism Bot"
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+      # GitHub-hosted runners already have Rust, rustup, clippy and rustfmt installed.
+      - name: Show the Rust version
+        shell: bash
+        run: rustup --version && rustc --version
 
       - name: Cache the Cargo build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
