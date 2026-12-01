@@ -47,7 +47,7 @@ jobs:
         run: ./.github/bin/linux-install-musl
 
       - name: Install Nim
-        uses: iffy/install-nim@cceb6b4d10dcb1968575ac083d4981c0302fd00d
+        uses: iffy/install-nim@5140e889e4be4eb366504640ea3699e073153efb
         with:
           version: "nightly:https://github.com/nim-lang/nightlies/releases/tag/2026-10-28-version-2-4-14991af742d0833503741fd9a0918133d1bcf8a4" # Nim 2.4.0
         env:
