@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+
+# Functions shared by `bin/bump-version` and `bin/tag-release`.
+
+error() {
+  echo "Error: $1" >&2
+  exit 1
+}
+
+# Prints the name of the remote that points to github.com/exercism/configlet.
+github_remote() {
+  local remote
+  remote="$(git remote -v | awk '/github\.com[:\/]exercism\/configlet(\.git)? \(fetch\)$/ { print $1; exit }')"
+  if [[ -z "${remote}" ]]; then
+    error "there is no remote that points to 'github.com/exercism/configlet'"
+  fi
+  echo "${remote}"
+}
+
+# Exits with an error unless:
+# - There are no changes in the working directory.
+# - We can switch to the `main` branch.
+# - We can pull the `main` branch from upstream.
+# - The local `main` branch is even with upstream.
+check_repo_state() {
+  git diff --quiet || error "working directory has unstaged changes"
+  git diff --quiet --cached || error "working directory has staged changes"
+  if [[ "$(git branch --show-current)" != 'main' ]]; then
+    echo "Switching to the 'main' branch..." >&2
+    git checkout main
+  fi
+  local remote
+  remote="$(github_remote)"
+  echo "Running 'git pull ${remote} main'..." >&2
+  git pull "${remote}" main
+  if [[ "$(git rev-parse main)" != "$(git rev-parse "${remote}/main")" ]]; then
+    error "local 'main' branch is ahead of upstream"
+  fi
+}

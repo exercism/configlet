@@ -7,8 +7,11 @@ repo_root="$(git rev-parse --show-toplevel)"
 cd "${repo_root}" || exit
 exit_status=0
 
+# Skip the test fixtures that are invalid on purpose.
+exclude=':(exclude)tests/fixtures/invalid-track'
+
 # Check that each git-tracked non-binary file has no trailing whitespace.
-trailing_whitespace="$(git grep --line-number --cached -I '[[:blank:]]$')"
+trailing_whitespace="$(git grep --line-number --cached -I '[[:blank:]]$' -- . "${exclude}")"
 if [ -n "${trailing_whitespace}" ]; then
   echo "There is trailing whitespace on the below lines:"
   echo "${trailing_whitespace}"
@@ -16,7 +19,7 @@ if [ -n "${trailing_whitespace}" ]; then
 fi
 
 # Check that each git-tracked non-binary file has one final newline.
-for file in $(git grep --cached -I --files-with-matches ''); do
+for file in $(git grep --cached -I --files-with-matches '' -- . "${exclude}"); do
   if [ "$(tail -c 1 "${file}" | wc -l)" -eq 0 ]; then
     echo "No newline at end of file: ${file}"
     exit_status=1

@@ -1,0 +1,16 @@
+# Link the C runtime statically on Windows, so that configlet runs on machines
+# without the Visual C++ Redistributable installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# Cross-compile the Linux targets with the linker that ships with Rust, so no
+# C toolchain is needed. Never set RUSTFLAGS in CI, as it would override these.
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.riscv64gc-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "target-feature=+crt-static"]

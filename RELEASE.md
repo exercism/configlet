@@ -4,7 +4,7 @@
 
 1. Check that the repository state is such that creating a release PR makes sense.
 
-1. Run [`bin/bump_version.nim`][bump_version], which also prompts to create a release PR if you have [`gh`][gh] installed on your machine.
+1. Run [`bin/bump-version`][bump_version], which also prompts to create a release PR if you have [`gh`][gh] installed on your machine.
 
 1. Ideally, check that `configlet lint` and `configlet sync` don't produce unexpected output on any track - diffing the output from the previous release.
 
@@ -16,9 +16,9 @@
 
 1. Merge the release PR (using "Squash and merge" with the pre-filled commit title and a blank commit body).
 
-1. Run [`bin/tag_release.nim`][tag_release] to tag the release commit and push the tag (which triggers the build job and creates a draft release).
+1. Run [`bin/tag-release`][tag_release] to tag the release commit and push the tag (which triggers the build job and creates a draft release).
 
-1. Follow the steps that `bin/tag_release.nim` prints as it finishes:
+1. Follow the steps that `bin/tag-release` prints as it finishes:
 
 > Remaining steps to release:
 >
@@ -85,7 +85,7 @@ Note that you can't set a published release as a draft again.
 If it turns out that we want the release to be available again, just undo the marking of the release as prerelease.
 If it turns out that we want to remove the release, follow the steps in the earlier section to create a new release.
 
-[bump_version]: https://github.com/exercism/configlet/blob/main/bin/bump_version.nim
+[bump_version]: https://github.com/exercism/configlet/blob/main/bin/bump-version
 [gh]: https://github.com/cli/cli
 [git-re-tag]: https://git-scm.com/docs/git-tag#_on_re_tagging
-[tag_release]: https://github.com/exercism/configlet/blob/main/bin/tag_release.nim
+[tag_release]: https://github.com/exercism/configlet/blob/main/bin/tag-release

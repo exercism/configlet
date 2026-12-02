@@ -1,0 +1,13 @@
+The lint command is under development.
+To check your track using the latest linting rules,
+please regularly update configlet and re-run this command.
+
+`{track}/exercises/concept` contains a directory named `basics`, which is not a `slug` in the array of concept exercises. Please add the exercise to that array. If the exercise is not ready to be shown on the website, please set its `status` value to "wip":
+{track}/config.json
+
+Missing file:
+{track}/docs/SIGN_UP_SNIPPET.txt
+
+Configlet detected at least one problem.
+For more information on resolving the problems, please see the documentation:
+https://exercism.org/docs/building/configlet/lint
