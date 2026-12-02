@@ -65,6 +65,17 @@ jobs:
             arch: arm64
             target: aarch64-pc-windows-msvc
 
+          # Cross-compiled on x86-64 Linux with the rust-lld linker (see .cargo/config.toml).
+          - os: linux
+            runs-on: ubuntu-24.04
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+
+          - os: linux
+            runs-on: ubuntu-24.04
+            arch: riscv64
+            target: riscv64gc-unknown-linux-musl
+
     name: "${{ matrix.os }}-${{ matrix.arch }}"
     runs-on: ${{ matrix.runs-on }}
     permissions:
@@ -73,8 +84,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: On Linux, install musl
-        if: matrix.os == 'linux'
+      # Only the native x86-64 build needs the musl C toolchain.
+      - name: On x86-64 Linux, install musl
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: ./.github/bin/linux-install-musl
 
       # GitHub-hosted runners already have Rust and rustup installed.
@@ -111,58 +123,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  cross-compile:
-    needs: [create-empty-release]
-    if: ${{ !failure() && !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runs-on: ubuntu-24.04
-            os: linux
-            arch: arm64
-            target: aarch64-unknown-linux-musl
-
-          - runs-on: ubuntu-24.04
-            os: linux
-            arch: riscv64
-            target: riscv64gc-unknown-linux-musl
-
-    name: "${{ matrix.target }}"
-    runs-on: ${{ matrix.runs-on }}
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      # GitHub-hosted runners already have Rust and rustup installed.
-      - name: Add the Rust target
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Cross-compile
-        shell: bash
-        run: ./.github/bin/build
-        env:
-          TARGET: ${{ matrix.target }}
-
-      - name: Create archive
-        shell: bash
-        run: ./.github/bin/create-archive
-        env:
-          OS: ${{ matrix.os }}
-          ARCH: ${{ matrix.arch }}
-
-      - name: Upload archive
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: ./.github/bin/upload-archive
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   checksums:
-    needs: [build, cross-compile]
+    needs: [build]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     name: Upload signatures and checksums
