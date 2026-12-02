@@ -18,6 +18,7 @@
 
 # Ignore IDE files
 .vscode/
+.idea/
 
 # Ignore the build directory
 /target/
