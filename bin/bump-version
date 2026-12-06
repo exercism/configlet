@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+# Running this script will:
+# 1. Switch to the `main` branch, if there are no uncommitted changes (exiting
+#    otherwise).
+# 2. Pull the upstream `main` branch from github.com/exercism/configlet.
+# 3. Check that the local `main` branch is not ahead of upstream.
+# 4. Prompt for the part of the version to increment.
+# 5. Create and switch to a new git branch named like `release-x.y.z`.
+# 6. Increment the version in `Cargo.toml` and `Cargo.lock`, and commit the change.
+# 7. If `gh` is installed, prompt the user to push to GitHub and create the PR.
+# 8. Switch back to the `main` branch.
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=bin/release-common
+source "${repo_root}/bin/release-common"
+
+current_version() {
+  sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml | head -n 1
+}
+
+prompt_for_version() {
+  local current="$1"
+  local major minor patch choice
+  IFS='.' read -r major minor patch <<< "${current}"
+  echo "The current version is ${current}" >&2
+  while true; do
+    read -rp "increment [major], [m]inor, [p]atch (or [q]uit)? " choice
+    case "${choice}" in
+      major)     echo "$((major + 1)).0.0"; return ;;
+      m | minor) echo "${major}.$((minor + 1)).0"; return ;;
+      p | patch) echo "${major}.${minor}.$((patch + 1))"; return ;;
+      q | quit)  return 1 ;;
+      *)         echo "unrecognized choice. Try again." >&2 ;;
+    esac
+  done
+}
+
+pr_body() {
+  local previous_tag
+  previous_tag="$(git describe --abbrev=0)"
+  echo "Let's create a release for these commits:"
+  # Link PRs indirectly, as dependabot does, to avoid noisy links on the PRs.
+  git log --oneline "${previous_tag}..main" |
+    sed -E 's|^(.*) \(#([0-9]+)\)$|\1 ([#\2](https://github-redirect.dependabot.com/exercism/configlet/pull/\2))|; s|^|- |'
+}
+
+prompt_to_create_pr() {
+  local version="$1"
+  local choice
+  if ! command -v gh &> /dev/null; then
+    echo "'gh' not found. Skipping PR prompt." >&2
+    return
+  fi
+  while true; do
+    read -rp "Push to GitHub and create the PR ([y]es/[n]o)? " choice
+    case "${choice}" in
+      y | yes)
+        git push -u "$(github_remote)" "release-${version}"
+        gh pr create --title "release: ${version}" --body "$(pr_body)"
+        git checkout main
+        return
+        ;;
+      n | no) return ;;
+      *)      echo "unrecognized choice. Try again." >&2 ;;
+    esac
+  done
+}
+
+main() {
+  cd "${repo_root}"
+  check_repo_state
+
+  local current
+  current="$(current_version)"
+  if [[ -z "${current}" ]]; then
+    error "could not detect version in Cargo.toml"
+  fi
+  local version
+  if ! version="$(prompt_for_version "${current}")"; then
+    echo "Quitting" >&2
+    exit 0
+  fi
+
+  git checkout -b "release-${version}"
+  sed -i.bak "s/^version = \"${current}\"$/version = \"${version}\"/" Cargo.toml
+  rm Cargo.toml.bak
+  # Update the version of configlet in Cargo.lock.
+  cargo update --workspace --offline --quiet
+  git add Cargo.toml Cargo.lock
+  git commit -m "release: ${version}"
+  echo "Created release commit."
+  echo
+  git log -p -n1
+
+  prompt_to_create_pr "${version}"
+}
+
+main

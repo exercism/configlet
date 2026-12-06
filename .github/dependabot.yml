@@ -8,3 +8,9 @@ updates:
       interval: 'monthly'
     commit-message:
       prefix: '.github'
+
+  # Enable updates to our Cargo dependencies
+  - package-ecosystem: 'cargo'
+    directory: '/'
+    schedule:
+      interval: 'monthly'

@@ -1,4 +1,18 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
+set -eo pipefail
 
-nimble --accept install --depsOnly
-nimble --verbose build -d:release
+# Builds configlet for TARGET, and copies the binary to the repo root, where
+# `create-archive` expects it.
+# shellcheck disable=SC2153
+target="${TARGET}"
+cargo build --release --locked --target "${target}"
+
+binary_name='configlet'
+case "${target}" in
+  *windows*) binary_name='configlet.exe' ;;
+esac
+cp "target/${target}/release/${binary_name}" "${binary_name}"
+
+if command -v file &> /dev/null; then
+  file "${binary_name}"
+fi

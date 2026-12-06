@@ -198,7 +198,7 @@
   color: "e31a1c"
 
 - name: "kind: build"
-  description: "Non-.nim changes that affect the release binary"
+  description: "Non-.rs changes that affect the release binary"
   color: "b15928"
 
 - name: "kind: ci"

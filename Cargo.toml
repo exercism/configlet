@@ -1,0 +1,21 @@
+[package]
+name = "configlet"
+version = "4.0.3"
+edition = "2024"
+rust-version = "1.88"
+description = "The official tool for managing Exercism language track repositories"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
+
+[profile.release]
+codegen-units = 1
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

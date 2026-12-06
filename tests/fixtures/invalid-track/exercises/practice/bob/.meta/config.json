@@ -1,0 +1,20 @@
+{
+  "authors": [
+    "a",
+    "a"
+  ],
+  "files": {
+    "solution": [
+      "bob.foo"
+    ],
+    "test": [],
+    "example": null
+  },
+  "blurb": "",
+  "source_url": "ftp://x",
+  "test_runner": "yes",
+  "representer": {
+    "version": 0
+  },
+  "icon": "Bad Icon"
+}

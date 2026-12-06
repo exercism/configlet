@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+# Running this script will:
+# 1. Switch to the `main` branch, if there are no uncommitted changes (exiting
+#    otherwise).
+# 2. Pull the upstream `main` branch from github.com/exercism/configlet.
+# 3. Check that the local `main` branch is not ahead of upstream.
+# 4. Check that the most recent commit on the `main` branch is an untagged
+#    release commit.
+# 5. Prompt the user to tag the commit and push the tag to exercism/configlet,
+#    which will trigger a build job and create a draft release.
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=bin/release-common
+source "${repo_root}/bin/release-common"
+
+version_from_latest_commit() {
+  local title
+  title="$(git log -n1 --format=%s)"
+  if [[ "${title}" =~ ^release:\ (.+)\ \(#[0-9]+\)$ ]]; then
+    local existing_tag
+    existing_tag="$(git tag --points-at)"
+    if [[ -n "${existing_tag}" ]]; then
+      error "the commit has already been tagged: ${existing_tag}"
+    fi
+    echo "${BASH_REMATCH[1]}"
+  else
+    error "the most recent commit on branch 'main' is not a release commit:
+    ${title}"
+  fi
+}
+
+prompt_to_tag_and_push() {
+  local version="$1"
+  local choice remote
+  while true; do
+    read -rp "Tag the latest commit on the 'main' branch and push the tag to exercism/configlet? ([y]es/[n]o) " choice
+    case "${choice}" in
+      y | yes)
+        remote="$(github_remote)"
+        git tag -a -m "${version}" "${version}"
+        if ! git push "${remote}" "${version}"; then
+          # Delete the new tag, so that the script either tags and pushes, or
+          # returns to the untagged state.
+          echo "Failed to push the tag. Deleting it."
+          echo "Please check your network connection, and that you have write access to exercism/configlet, then re-run this script."
+          git tag -d "${version}"
+          exit 1
+        fi
+        echo "Successfully pushed tag for ${version}"
+        echo
+        echo "Remaining steps to release:"
+        echo "1. Edit the release notes to contain the list of user-facing changes,"
+        echo "   separating by features and bug fixes."
+        echo "2. Wait for every build job to finish."
+        echo "3. Check that CI is green."
+        echo "4. Un-draft the release."
+        return
+        ;;
+      n | no) return ;;
+      *)      echo "unrecognized choice. Try again." >&2 ;;
+    esac
+  done
+}
+
+main() {
+  cd "${repo_root}"
+  check_repo_state
+  local version
+  version="$(version_from_latest_commit)"
+  prompt_to_tag_and_push "${version}"
+}
+
+main

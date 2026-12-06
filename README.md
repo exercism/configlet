@@ -475,6 +475,46 @@ $ configlet config --problem-specifications-directory
 This prints the path even if configlet hasn't cloned the repository yet.
 To create the clone, run a command such as `configlet sync` without `--offline`.
 
+## Building from source
+
+To build configlet, install [Rust](https://www.rust-lang.org/tools/install) (1.88 or later), and run:
+
+```shell
+cargo build --release
+```
+
+Cargo writes the binary to `target/release/configlet`.
+
+To run the tests:
+
+```shell
+cargo test
+```
+
+The tests need `git` and network access.
+On the first run, the tests clone `exercism/problem-specifications`, `exercism/nim` and `exercism/elixir` into the `tests` directory.
+They check out a fixed commit of each repo, so the results are repeatable.
+Most tests run the built `configlet` binary.
+They compare its output, its exit code and any changed files with the expected results.
+The tests use `tests/.cache` as configlet's cache directory, so your own cached copy of `problem-specifications` stays unchanged.
+
+CI also checks the formatting and runs Clippy:
+
+```shell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+configlet uses four dependencies:
+
+- [`serde_json`](https://crates.io/crates/serde_json) reads and writes the JSON files.
+  The Rust standard library has no JSON parser, and `serde_json` is the most widely used one.
+- [`serde`](https://crates.io/crates/serde) maps the JSON and TOML files to Rust structs, for `serde_json` and `toml`.
+- [`toml`](https://crates.io/crates/toml) parses the `tests.toml` and `metadata.toml` files.
+  The Rust standard library has no TOML parser, and `toml` is the most widely used one.
+- [`getrandom`](https://crates.io/crates/getrandom) reads random bytes from the operating system, to make UUIDs.
+  The Rust standard library has no public way to get secure random bytes.
+
 ## Contributing
 
 Bug reports and pull requests are welcome on GitHub at <https://github.com/exercism/configlet>.
