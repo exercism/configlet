@@ -477,8 +477,7 @@ To create the clone, run a command such as `configlet sync` without `--offline`.
 
 ## Building from source
 
-This branch implements configlet in Rust.
-To build it, install [Rust](https://www.rust-lang.org/tools/install) (1.88 or later), and run:
+To build configlet, install [Rust](https://www.rust-lang.org/tools/install) (1.88 or later), and run:
 
 ```shell
 cargo build --release
