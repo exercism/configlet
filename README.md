@@ -506,15 +506,15 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-configlet uses two dependencies:
+configlet uses four dependencies:
 
+- [`serde_json`](https://crates.io/crates/serde_json) reads and writes the JSON files.
+  The Rust standard library has no JSON parser, and `serde_json` is the most widely used one.
+- [`serde`](https://crates.io/crates/serde) maps the JSON and TOML files to Rust structs, for `serde_json` and `toml`.
 - [`toml`](https://crates.io/crates/toml) parses the `tests.toml` and `metadata.toml` files.
   The Rust standard library has no TOML parser, and `toml` is the most widely used one.
 - [`getrandom`](https://crates.io/crates/getrandom) reads random bytes from the operating system, to make UUIDs.
   The Rust standard library has no public way to get secure random bytes.
-
-configlet has its own small JSON parser (in `src/json.rs` and `src/jsony.rs`).
-This keeps the parsing error messages the same as in the Nim version.
 
 ## Contributing
 
