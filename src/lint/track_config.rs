@@ -14,8 +14,8 @@ const STATUS: Check = Check::optional().format(OneOf(Allowed {
     description: r#"{"beta", "deprecated", "wip", "active"}"#,
 }));
 const CONCEPT_STATUS: Check = Check::optional().format(OneOf(Allowed {
-    values: &["wip", "active"],
-    description: r#"{"wip", "active"}"#,
+    values: &["wip", "beta", "active"],
+    description: r#"{"wip", "beta", "active"}"#,
 }));
 const SLUG: Check = Check::required().max_len(255).format(Kebab);
 const NAME: Check = Check::required().max_len(255);
