@@ -65,6 +65,9 @@ The `exercises.foregone` array contains `Bad`, but every value must be lowercase
 The `foo` tag does not match the expected format: "<category>:<value>":
 {track}/config.json
 
+The value of `concepts.status` is `deprecated`, but it must be one of {"wip", "beta", "active"}:
+{track}/config.json
+
 The `key_features` array has length 1, but it must have length of exactly 6:
 {track}/config.json
 The `key_features` array has length 1, but it must have length of exactly 6:The key features succinctly describe the most important features

@@ -13,6 +13,10 @@ const STATUS: Check = Check::optional().format(OneOf(Allowed {
     values: &["wip", "beta", "active", "deprecated"],
     description: r#"{"beta", "deprecated", "wip", "active"}"#,
 }));
+const CONCEPT_STATUS: Check = Check::optional().format(OneOf(Allowed {
+    values: &["wip", "beta", "active"],
+    description: r#"{"wip", "beta", "active"}"#,
+}));
 const SLUG: Check = Check::required().max_len(255).format(Kebab);
 const NAME: Check = Check::required().max_len(255);
 const UUID: Check = Check::required().format(Uuid);
@@ -168,6 +172,7 @@ fn is_valid_concept(f: &mut FileLinter, data: &Value, context: &str) -> bool {
         f.has_string(data, "slug", context, SLUG),
         f.has_string(data, "name", context, NAME),
         f.has_valid_analyzer_tags(data),
+        f.has_string(data, "status", context, CONCEPT_STATUS),
     ];
     checks.iter().all(|&ok| ok)
 }

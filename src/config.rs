@@ -238,6 +238,8 @@ pub struct Concept {
     pub name: String,
     #[serde(skip_serializing_if = "is_none_or_empty_tags")]
     pub tags: Option<Tags>,
+    #[serde(skip_serializing_if = "Status::is_missing")]
+    pub status: Status,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -901,6 +903,47 @@ mod tests {
       }
     ]
   }
+}
+"#;
+        assert_eq!(
+            TrackConfig::from_contents(contents)
+                .unwrap()
+                .to_pretty_json(),
+            contents
+        );
+    }
+
+    #[test]
+    fn round_trips_concept_status() {
+        let contents = r#"{
+  "language": "Scott",
+  "slug": "scott",
+  "active": true,
+  "status": {
+    "concept_exercises": false,
+    "test_runner": true,
+    "representer": false,
+    "analyzer": false
+  },
+  "blurb": "Scott is an unreal programming language.",
+  "version": 3,
+  "online_editor": {
+    "indent_style": "space",
+    "indent_size": 2
+  },
+  "concepts": [
+    {
+      "uuid": "11111111-1111-4111-8111-111111111111",
+      "slug": "basics",
+      "name": "Basics"
+    },
+    {
+      "uuid": "22222222-2222-4222-8222-222222222222",
+      "slug": "numbers",
+      "name": "Numbers",
+      "status": "wip"
+    }
+  ]
 }
 "#;
         assert_eq!(

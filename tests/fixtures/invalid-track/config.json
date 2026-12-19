@@ -105,7 +105,8 @@
           "paradigm:x",
           "foo"
         ]
-      }
+      },
+      "status": "deprecated"
     }
   ],
   "key_features": [
