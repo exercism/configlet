@@ -38,7 +38,7 @@ fn lines(lines: &[&str]) -> String {
 const HEADER: &str = "Checking exercises...";
 const FOOTER_UNSYNCED_DOCS: &str = "[warn] some exercises have unsynced docs";
 const FOOTER_UNSYNCED_METADATA: &str = "[warn] some exercises have unsynced metadata";
-const FOOTER_UNSYNCED_TESTS: &str = "[warn] some exercises are missing test cases";
+const FOOTER_UNSYNCED_TESTS: &str = "[warn] some exercises have unsynced tests";
 const FOOTER_SYNCED_TESTS: &str = "Every exercise has up-to-date tests!";
 
 const BODY_UNSYNCED_DOCS: &str = "\
@@ -60,57 +60,14 @@ const BODY_UNSYNCED_METADATA: &str = "\
 [warn] metadata: unsynced: two-fer
 [warn] metadata: unsynced: yacht";
 
-const BODY_UNSYNCED_TESTS: &str = "\
-[warn] anagram: missing 1 test case
-       - detects two anagrams (03eb9bbe-8906-4ea0-84fa-ffe711b52c8b)
-[warn] diffie-hellman: missing 1 test case
-       - can calculate public key when given a different private key (0d25f8d7-4897-4338-a033-2d3d7a9af688)
-[warn] grade-school: missing 1 test case
-       - A student can't be in two different grades (c125dab7-2a53-492f-a99a-56ad511940d8)
-[warn] hamming: missing 6 test cases
-       - disallow first strand longer (b9228bb1-465f-4141-b40f-1f99812de5a8)
-       - disallow second strand longer (dab38838-26bb-4fff-acbe-3b0a9bfeba2d)
-       - disallow left empty strand (db92e77e-7c72-499d-8fe6-9354d2bfd504)
-       - disallow empty first strand (b764d47c-83ff-4de2-ab10-6cfe4b15c0f3)
-       - disallow right empty strand (920cd6e3-18f4-4143-b6b8-74270bb8f8a3)
-       - disallow empty second strand (9ab9262f-3521-4191-81f5-0ed184a5aa89)
-[warn] high-scores: missing 2 test cases
-       - Top 3 scores -> Latest score after personal top scores (2df075f9-fec9-4756-8f40-98c52a11504f)
-       - Top 3 scores -> Scores after personal top scores (809c4058-7eb1-4206-b01e-79238b9b71bc)
-[warn] isogram: missing 1 test case
-       - word with duplicated character and with two hyphens (0d0b8644-0a1e-4a31-a432-2b3ee270d847)
-[warn] kindergarten-garden: missing 8 test cases
-       - full garden -> for Charlie (566b621b-f18e-4c5f-873e-be30544b838c)
-       - full garden -> for David (3ad3df57-dd98-46fc-9269-1877abf612aa)
-       - full garden -> for Eve (0f0a55d1-9710-46ed-a0eb-399ba8c72db2)
-       - full garden -> for Fred (a7e80c90-b140-4ea1-aee3-f4625365c9a4)
-       - full garden -> for Ginny (9d94b273-2933-471b-86e8-dba68694c615)
-       - full garden -> for Harriet (f55bc6c2-ade8-4844-87c4-87196f1b7258)
-       - full garden -> for Ileana (759070a3-1bb1-4dd4-be2c-7cce1d7679ae)
-       - full garden -> for Joseph (78578123-2755-4d4a-9c7d-e985b8dda1c6)
-[warn] luhn: missing 1 test case
-       - non-numeric, non-space char in the middle with a sum that's divisible by 10 isn't allowed (8b72ad26-c8be-49a2-b99c-bcc3bf631b33)
-[warn] prime-factors: missing 5 test cases
-       - another prime number (238d57c8-4c12-42ef-af34-ae4929f94789)
-       - product of first prime (756949d3-3158-4e3d-91f2-c4f9f043ee70)
-       - product of second prime (7d6a3300-a4cb-4065-bd33-0ced1de6cb44)
-       - product of third prime (073ac0b2-c915-4362-929d-fc45f7b9a9e4)
-       - product of first and second prime (6e0e4912-7fb6-47f3-a9ad-dbcd79340c75)
-[warn] react: missing 14 test cases
-       - input cells have a value (c51ee736-d001-4f30-88d1-0c8e8b43cd07)
-       - an input cell's value can be set (dedf0fe0-da0c-4d5d-a582-ffaf5f4d0851)
-       - compute cells calculate initial value (5854b975-f545-4f93-8968-cc324cde746e)
-       - compute cells take inputs in the right order (25795a3d-b86c-4e91-abe7-1c340e71560c)
-       - compute cells update value when dependencies are changed (c62689bf-7be5-41bb-b9f8-65178ef3e8ba)
-       - compute cells can depend on other compute cells (5ff36b09-0a88-48d4-b7f8-69dcf3feea40)
-       - compute cells fire callbacks (abe33eaf-68ad-42a5-b728-05519ca88d2d)
-       - callback cells only fire on change (9e5cb3a4-78e5-4290-80f8-a78612c52db2)
-       - callbacks do not report already reported values (ada17cb6-7332-448a-b934-e3d7495c13d3)
-       - callbacks can fire from multiple cells (ac271900-ea5c-461c-9add-eeebcb8c03e5)
-       - callbacks can be added and removed (95a82dcc-8280-4de3-a4cd-4f19a84e3d6f)
-       - removing a callback multiple times doesn't interfere with other callbacks (f2a7b445-f783-4e0e-8393-469ab4915f2a)
-       - callbacks should only be called once even if multiple dependencies change (daf6feca-09e0-4ce5-801d-770ddfe1c268)
-       - callbacks should not be called if dependencies change but output value doesn't change (9a5b159f-b7aa-4729-807e-f1c38a46d377)";
+/// Returns the output of checking the tests of every exercise, between the
+/// header and the footer.
+fn body_unsynced_tests() -> String {
+    std::fs::read_to_string(tests_dir().join("expected/sync_tests_unsynced.txt"))
+        .unwrap()
+        .trim_end()
+        .to_string()
+}
 
 #[test]
 fn track_config_not_found() {
@@ -311,13 +268,13 @@ fn unsynced_scope_with_every_exercise() {
     check(
         1,
         &format!("{s} --tests"),
-        &lines(&[HEADER, BODY_UNSYNCED_TESTS, FOOTER_UNSYNCED_TESTS]),
+        &lines(&[HEADER, &body_unsynced_tests(), FOOTER_UNSYNCED_TESTS]),
     );
     let all = lines(&[
         HEADER,
         BODY_UNSYNCED_DOCS,
         BODY_UNSYNCED_METADATA,
-        BODY_UNSYNCED_TESTS,
+        &body_unsynced_tests(),
         FOOTER_UNSYNCED_DOCS,
         FOOTER_UNSYNCED_METADATA,
         FOOTER_UNSYNCED_TESTS,
@@ -683,22 +640,119 @@ fn update_tests_for_one_exercise() {
 }
 
 #[test]
+fn changed_test_descriptions_for_one_exercise() {
+    let _guard = setup();
+    let dir = track_dir();
+    let path = "exercises/practice/armstrong-numbers/.meta/tests.toml";
+    let renamed = [
+        (
+            "Single-digit numbers are Armstrong numbers",
+            "Single digit numbers are Armstrong numbers",
+            "579e8f03-9659-4b85-a1a2-d64350f6b17a",
+        ),
+        (
+            "There are no two-digit Armstrong numbers",
+            "There are no 2 digit Armstrong numbers",
+            "2d6db9dc-5bf8-4976-a90b-b2c2b9feba60",
+        ),
+        (
+            "Three-digit number that is an Armstrong number",
+            "Three digit number that is an Armstrong number",
+            "509c087f-e327-4113-a7d2-26a4e9d18283",
+        ),
+        (
+            "Three-digit number that is not an Armstrong number",
+            "Three digit number that is not an Armstrong number",
+            "7154547d-c2ce-468d-b214-4cb953b870cf",
+        ),
+        (
+            "Four-digit number that is an Armstrong number",
+            "Four digit number that is an Armstrong number",
+            "6bac5b7b-42e9-4ecb-a8b0-4832229aa103",
+        ),
+        (
+            "Four-digit number that is not an Armstrong number",
+            "Four digit number that is not an Armstrong number",
+            "eed4b331-af80-45b5-a80b-19c9ea444b2e",
+        ),
+        (
+            "Seven-digit number that is an Armstrong number",
+            "Seven digit number that is an Armstrong number",
+            "f971ced7-8d68-4758-aea1-d4194900b864",
+        ),
+        (
+            "Seven-digit number that is not an Armstrong number",
+            "Seven digit number that is not an Armstrong number",
+            "7ee45d52-5d35-4fbd-b6f1-5c8cd8a67f18",
+        ),
+    ];
+    let mut expected = vec![
+        HEADER.to_string(),
+        "[warn] armstrong-numbers: 8 test case descriptions changed".to_string(),
+    ];
+    for (old, new, uuid) in renamed {
+        expected.push(format!("       - \"{old}\" -> \"{new}\" ({uuid})"));
+    }
+    expected.push(FOOTER_UNSYNCED_TESTS.to_string());
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    check(
+        1,
+        &format!("{} -e armstrong-numbers --tests", sync_offline()),
+        &lines(&expected),
+    );
+
+    // Updating needs no prompt, because no test case is missing.
+    check(
+        0,
+        &format!("{} --tests -e armstrong-numbers", sync_offline_update()),
+        &lines(&[
+            HEADER,
+            "[info] armstrong-numbers: updated 8 test case descriptions",
+            "The `armstrong-numbers` exercise has up-to-date tests!",
+        ]),
+    );
+    let mut diff = format!("--- {path}\n+++ {path}\n{TESTS_TOML_HEADER_DIFF}");
+    for (old, new, _) in renamed {
+        diff.push_str(&format!(
+            "-description = \"{old}\"\n+description = \"{new}\"\n"
+        ));
+    }
+    check_diff_then_restore(&dir, &diff, path);
+}
+
+#[test]
 fn update_tests_for_every_exercise() {
     let _guard = setup();
     let dir = track_dir();
     let update_tests = format!("{} --tests", sync_offline_update());
     let expected = lines(&[
         HEADER,
+        "[info] allergies: updated 49 test case descriptions",
         "[info] anagram: included 1 missing test case",
+        "[info] armstrong-numbers: updated 8 test case descriptions",
+        "[info] atbash-cipher: updated 14 test case descriptions",
+        "[info] clock: updated 52 test case descriptions",
+        "[info] difference-of-squares: updated 9 test case descriptions",
         "[info] diffie-hellman: included 1 missing test case",
         "[info] grade-school: included 1 missing test case",
+        "[info] grains: updated 10 test case descriptions",
         "[info] hamming: included 6 missing test cases",
         "[info] high-scores: included 2 missing test cases",
+        "[info] high-scores: updated 5 test case descriptions",
         "[info] isogram: included 1 missing test case",
         "[info] kindergarten-garden: included 8 missing test cases",
+        "[info] kindergarten-garden: updated 9 test case descriptions",
         "[info] luhn: included 1 missing test case",
+        "[info] perfect-numbers: updated 13 test case descriptions",
         "[info] prime-factors: included 5 missing test cases",
+        "[info] queen-attack: updated 12 test case descriptions",
         "[info] react: included 14 missing test cases",
+        "[info] resistor-color: updated 3 test case descriptions",
+        "[info] roman-numerals: updated 19 test case descriptions",
+        "[info] run-length-encoding: updated 13 test case descriptions",
+        "[info] scale-generator: updated 17 test case descriptions",
+        "[info] triangle: updated 19 test case descriptions",
+        "[info] twelve-days: updated 15 test case descriptions",
         FOOTER_SYNCED_TESTS,
     ]);
     check(0, &format!("{update_tests} include"), &expected);
