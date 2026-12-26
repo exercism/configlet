@@ -171,7 +171,7 @@ pub fn sync(track_dir: &Path, opts: &SyncOptions) -> Result {
                 SyncKind::Docs => "have unsynced docs",
                 SyncKind::Filepaths => "have unsynced filepaths",
                 SyncKind::Metadata => "have unsynced metadata",
-                SyncKind::Tests => "are missing test cases",
+                SyncKind::Tests => "have unsynced tests",
             };
             log::normal!("[warn] some exercises {explanation}");
         }

@@ -7,13 +7,14 @@ use crate::error::{Error, Result};
 use crate::log;
 use crate::probspecs::ProbSpecsTestCase;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct TrackTests {
     included: HashSet<String>,
     excluded: HashSet<String>,
+    descriptions: HashMap<String, String>,
 }
 
 fn parse_toml(path: &Path) -> Result<toml::Table> {
@@ -29,13 +30,17 @@ fn parse_toml(path: &Path) -> Result<toml::Table> {
         })
 }
 
-/// Returns the included and excluded test cases in the `tests.toml` file at `path`.
+/// Returns the included and excluded test cases in the `tests.toml` file at
+/// `path`, and their descriptions.
 fn parse_tests_toml(path: &Path) -> Result<TrackTests> {
     let mut tests = TrackTests::default();
     if !path.is_file() {
         return Ok(tests);
     }
     for (uuid, val) in parse_toml(path)? {
+        if let Some(toml::Value::String(d)) = val.get("description") {
+            tests.descriptions.insert(uuid.clone(), d.clone());
+        }
         match val.get("include") {
             None => drop(tests.included.insert(uuid)),
             Some(toml::Value::Boolean(true)) => drop(tests.included.insert(uuid)),
@@ -56,6 +61,9 @@ struct Exercise {
     included: HashSet<String>,
     excluded: HashSet<String>,
     missing: HashSet<String>,
+    /// The description in `tests.toml` of each test case with a different
+    /// description in problem-specifications, keyed by UUID.
+    renamed: HashMap<String, String>,
     test_cases: Vec<ProbSpecsTestCase>,
 }
 
@@ -72,6 +80,16 @@ impl Exercise {
             "test cases"
         }
     }
+
+    fn renamed_wording(&self) -> String {
+        let n = self.renamed.len();
+        let s = if n == 1 { "" } else { "s" };
+        format!("{n} test case description{s}")
+    }
+
+    fn is_synced(&self) -> bool {
+        self.missing.is_empty() && self.renamed.is_empty()
+    }
 }
 
 /// Returns each Practice Exercise to sync, with its test cases.
@@ -85,16 +103,24 @@ fn find_exercises(ctx: &Context) -> Result<Vec<Exercise>> {
             included: HashSet::new(),
             excluded: HashSet::new(),
             missing: HashSet::new(),
+            renamed: HashMap::new(),
             test_cases: vec![],
         };
         for case in &test_cases {
             let uuid = case.uuid.clone();
+            if !track.included.contains(&uuid) && !track.excluded.contains(&uuid) {
+                e.missing.insert(uuid);
+                continue;
+            }
+            let description = track.descriptions.get(&uuid);
+            if description != Some(&case.description) {
+                e.renamed
+                    .insert(uuid.clone(), description.cloned().unwrap_or_default());
+            }
             if track.included.contains(&uuid) {
                 e.included.insert(uuid);
-            } else if track.excluded.contains(&uuid) {
-                e.excluded.insert(uuid);
             } else {
-                e.missing.insert(uuid);
+                e.excluded.insert(uuid);
             }
         }
         e.test_cases = test_cases;
@@ -265,18 +291,32 @@ fn check(exercises: &[Exercise]) -> bool {
     for e in exercises {
         if e.test_cases.is_empty() {
             log::detailed!("[skip] {}: does not have canonical data", e.slug);
-        } else if e.missing.is_empty() {
+        } else if e.is_synced() {
             log::detailed!("[skip] {}: tests are up to date", e.slug);
         } else {
             synced = false;
-            log::normal!(
-                "[warn] {}: missing {} {}",
-                e.slug,
-                e.missing.len(),
-                e.wording()
-            );
-            for case in e.test_cases.iter().filter(|c| e.missing.contains(&c.uuid)) {
-                log::normal!("       - {} ({})", case.description, case.uuid);
+            if !e.missing.is_empty() {
+                log::normal!(
+                    "[warn] {}: missing {} {}",
+                    e.slug,
+                    e.missing.len(),
+                    e.wording()
+                );
+                for case in e.test_cases.iter().filter(|c| e.missing.contains(&c.uuid)) {
+                    log::normal!("       - {} ({})", case.description, case.uuid);
+                }
+            }
+            if !e.renamed.is_empty() {
+                log::normal!("[warn] {}: {} changed", e.slug, e.renamed_wording());
+                for case in &e.test_cases {
+                    if let Some(old) = e.renamed.get(&case.uuid) {
+                        log::normal!(
+                            "       - \"{old}\" -> \"{}\" ({})",
+                            case.description,
+                            case.uuid
+                        );
+                    }
+                }
             }
         }
     }
@@ -324,19 +364,25 @@ fn choose(e: &Exercise, case: &ProbSpecsTestCase) -> Result<Decision> {
 }
 
 /// Adds the missing test cases of `e` to its `tests.toml` file, according to
-/// the tests mode. Returns true if no test cases are missing afterwards.
+/// the tests mode, and updates any changed descriptions. Returns true if no
+/// test cases are missing afterwards.
 fn update_exercise(ctx: &Context, mut e: Exercise) -> Result<bool> {
     let mode = ctx.opts.tests;
     let n = e.missing.len();
     let wording = e.wording();
-    match mode {
-        TestsMode::Include => {
-            log::normal!("[info] {}: included {n} missing {wording}", e.slug)
+    if n > 0 {
+        match mode {
+            TestsMode::Include => {
+                log::normal!("[info] {}: included {n} missing {wording}", e.slug)
+            }
+            TestsMode::Exclude => {
+                log::normal!("[info] {}: excluded {n} missing {wording}", e.slug)
+            }
+            TestsMode::Choose => log::normal!("[warn] {}: missing {n} {wording}", e.slug),
         }
-        TestsMode::Exclude => {
-            log::normal!("[info] {}: excluded {n} missing {wording}", e.slug)
-        }
-        TestsMode::Choose => log::normal!("[warn] {}: missing {n} {wording}", e.slug),
+    }
+    if !e.renamed.is_empty() {
+        log::normal!("[info] {}: updated {}", e.slug, e.renamed_wording());
     }
     for i in 0..e.test_cases.len() {
         let case = &e.test_cases[i];
@@ -377,7 +423,8 @@ fn update_exercise(ctx: &Context, mut e: Exercise) -> Result<bool> {
 }
 
 /// Checks the `tests.toml` files of the Practice Exercises, and updates them
-/// if `--update` was passed. Returns true if no test cases are missing afterwards.
+/// if `--update` was passed. Returns true if no test cases are missing and no
+/// descriptions are changed afterwards.
 pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
     let exercises = find_exercises(ctx)?;
     if !ctx.opts.update {
@@ -387,7 +434,7 @@ pub(super) fn check_or_update(ctx: &Context) -> Result<bool> {
     for e in exercises {
         if e.test_cases.is_empty() {
             log::detailed!("[skip] {} does not have canonical data", e.slug);
-        } else if e.missing.is_empty() {
+        } else if e.is_synced() {
             log::detailed!("[skip] {} tests are up to date", e.slug);
         } else if !update_exercise(ctx, e)? {
             synced = false;
