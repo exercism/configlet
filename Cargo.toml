@@ -1,6 +1,6 @@
 [package]
 name = "configlet"
-version = "4.0.3"
+version = "4.0.4"
 edition = "2024"
 rust-version = "1.88"
 description = "The official tool for managing Exercism language track repositories"
